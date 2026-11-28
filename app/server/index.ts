@@ -5,7 +5,19 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { join, dirname } from 'node:path'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { registerUser, loginUser, createSession, userByToken, publicUser, updateNickname } from './db'
+import {
+  registerUser,
+  loginUser,
+  createSession,
+  userByToken,
+  publicUser,
+  updateNickname,
+  searchFriendUsers,
+  friendData,
+  sendFriendRequest,
+  acceptFriendRequest,
+  cancelFriendRequest,
+} from './db'
 import { Room, TableManager } from './rooms'
 import { dailyDeal, dailyState, hasPlayed, recordDailyBoard } from './daily'
 import { todayEvent } from '../src/lib/data'
@@ -73,7 +85,56 @@ app.put('/api/profile', apiLimiter, (req, res) => {
   if (error || !updated) return res.status(400).json({ error })
   manager.renameUser(updated.id, updated.nickname)
   broadcastAll()
+  broadcastFriends()
   res.json({ user: publicUser(updated) })
+})
+
+// ---------- REST：好友关系与在线状态 ----------
+
+app.get('/api/friends', apiLimiter, (req, res) => {
+  const token = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+  const user = userByToken(token)
+  if (!user) return res.status(401).json({ error: '未登录或会话已过期' })
+  res.json({ friends: friendData(user.id, isUserOnline) })
+})
+
+app.get('/api/friends/search', apiLimiter, (req, res) => {
+  const token = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+  const user = userByToken(token)
+  if (!user) return res.status(401).json({ error: '未登录或会话已过期' })
+  const query = String(req.query.q ?? '')
+  if (!query.trim()) return res.json({ users: [] })
+  res.json({ users: searchFriendUsers(user.id, query, isUserOnline) })
+})
+
+app.post('/api/friends/requests', apiLimiter, (req, res) => {
+  const token = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+  const user = userByToken(token)
+  if (!user) return res.status(401).json({ error: '未登录或会话已过期' })
+  const { error } = sendFriendRequest(user.id, String(req.body?.userId ?? ''))
+  if (error) return res.status(400).json({ error })
+  broadcastFriends()
+  res.status(201).json({ ok: true })
+})
+
+app.put('/api/friends/requests/:id/accept', apiLimiter, (req, res) => {
+  const token = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+  const user = userByToken(token)
+  if (!user) return res.status(401).json({ error: '未登录或会话已过期' })
+  const { error } = acceptFriendRequest(user.id, req.params.id)
+  if (error) return res.status(400).json({ error })
+  broadcastFriends()
+  res.json({ ok: true })
+})
+
+app.delete('/api/friends/requests/:id', apiLimiter, (req, res) => {
+  const token = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+  const user = userByToken(token)
+  if (!user) return res.status(401).json({ error: '未登录或会话已过期' })
+  const { error } = cancelFriendRequest(user.id, req.params.id)
+  if (error) return res.status(400).json({ error })
+  broadcastFriends()
+  res.json({ ok: true })
 })
 
 // ---------- 静态资源（生产模式：托管前端构建产物） ----------
@@ -98,6 +159,18 @@ const watchers = new Map<string, string>() // userId -> tableId（观战/浏览�
 
 function send(ws: WebSocket, msg: ServerMsg) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+}
+
+function isUserOnline(userId: string) {
+  for (const c of clients) {
+    if (c.userId === userId && c.ws.readyState === WebSocket.OPEN) return true
+  }
+  return false
+}
+
+/** 好友列表按接收者个性化生成，只向双方推送各自可见的数据 */
+function broadcastFriends() {
+  for (const c of clients) send(c.ws, { t: 'friends', friends: friendData(c.userId, isUserOnline) })
 }
 
 function roomOf(userId: string) {
@@ -146,8 +219,9 @@ wss.on('connection', (ws, req) => {
   clients.add(client)
   manager.socketOpened(user.id)
 
-  // 连接即同步大厅与（若已入座/观战的）牌桌视图
+  // 连接即同步大厅、好友在线状态与（若已入座/观战的）牌桌视图
   send(ws, { t: 'tables', tables: manager.summaries() })
+  broadcastFriends()
   const room = roomOf(user.id)
   if (room) {
     send(ws, { t: 'view', view: room.viewFor(user.id) })
@@ -350,6 +424,7 @@ wss.on('connection', (ws, req) => {
   ws.on('close', () => {
     clients.delete(client)
     manager.socketClosed(user.id)
+    broadcastFriends()
   })
 })
 

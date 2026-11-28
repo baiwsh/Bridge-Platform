@@ -14,6 +14,7 @@ import { Users, Bot, Zap, Trophy, PlusCircle, Lock, LogIn, LogOut, Wifi, WifiOff
 import { useStore } from '@/lib/store'
 import { useMaybeSocket } from '@/lib/socket'
 import { AuthDialog } from '@/components/AuthDialog'
+import { FriendsDialog } from '@/components/FriendsDialog'
 import {
   KIND_LABEL,
   SCORING_LABEL,
@@ -122,6 +123,7 @@ export default function Lobby() {
   const isOnline = online && !!socket?.connected && !!user
   const [authOpen, setAuthOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [friendsOpen, setFriendsOpen] = useState(false)
   const [filter, setFilter] = useState('all')
   const [pendingTable, setPendingTable] = useState<string | null>(null)
   const navigate = useNavigate()
@@ -194,6 +196,9 @@ export default function Lobby() {
 
   // 我仍在座位上的牌桌（断线托管保留席位，重新登录后可一键回去）
   const activeView = isOnline && socket!.view && socket!.view.mySeat != null ? socket!.view : null
+  const friendData = isOnline ? socket!.friends : null
+  const onlineFriends = friendData?.friends.filter((friend) => friend.online).length ?? 0
+  const incomingFriends = friendData?.incoming.length ?? 0
 
   return (
     <div className="space-y-5">
@@ -230,7 +235,14 @@ export default function Lobby() {
             {isOnline ? '真人联机：入座即同步，空位 AI 补满，掉线自动托管。' : '快速开始 · 好友约战 · 人机练习——选一张桌子入座，或创建自己的牌局。'}
           </p>
         </div>
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap gap-2">
+          {isOnline && (
+            <Button variant="outline" aria-label={`好友，${onlineFriends} 人在线，${incomingFriends} 个待处理申请`} onClick={() => setFriendsOpen(true)}>
+              <Users className="mr-1 h-4 w-4" /> 好友
+              {friendData && <span className="ml-1 text-xs text-muted-foreground">{onlineFriends}/{friendData.friends.length} 在线</span>}
+              {incomingFriends > 0 && <Badge className="ml-1 bg-amber-400 px-1.5 text-emerald-950 hover:bg-amber-400">{incomingFriends}</Badge>}
+            </Button>
+          )}
           <Button className="bg-amber-400 text-emerald-950 hover:bg-amber-300" onClick={quickStart}>
             <Zap className="mr-1 h-4 w-4" /> 快速开始
           </Button>
@@ -357,6 +369,7 @@ export default function Lobby() {
         )}
       </div>
 
+      <FriendsDialog open={friendsOpen} onOpenChange={setFriendsOpen} />
       <AuthDialog open={authOpen} onOpenChange={setAuthOpen} />
     </div>
   )

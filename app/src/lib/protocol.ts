@@ -129,6 +129,35 @@ export interface DailyState {
   live: DailyLiveRow[]
 }
 
+// ---- 好友关系与在线状态 ----
+
+export interface FriendUser {
+  id: string
+  username: string
+  nickname: string
+  color: string
+  online: boolean
+}
+
+export type FriendRelation = 'friend' | 'incoming' | 'outgoing' | 'none'
+
+export interface FriendSearchResult extends FriendUser {
+  relation: FriendRelation
+  requestId?: string
+}
+
+export interface FriendRequestView {
+  id: string
+  user: FriendUser
+  createdAt: string
+}
+
+export interface FriendsState {
+  friends: FriendUser[]
+  incoming: FriendRequestView[]
+  outgoing: FriendRequestView[]
+}
+
 // ---- 客户端 → 服务端 ----
 export type ClientMsg =
   | { t: 'watch'; tableId: string }
@@ -152,6 +181,7 @@ export type ServerMsg =
   | { t: 'tables'; tables: TableSummary[] }
   | { t: 'view'; view: ViewState | null }
   | { t: 'daily'; daily: DailyState }
+  | { t: 'friends'; friends: FriendsState }
   | { t: 'error'; message: string }
 
 export interface PublicUser {
