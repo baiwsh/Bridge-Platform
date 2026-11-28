@@ -2,7 +2,7 @@
 
 **在线桥牌活动平台** —— 免下载、打开浏览器即玩。快速匹配、好友约战、人机练习、每日双人赛，支持**精确制**与**自然制**两种叫牌体系，内置标准**双人赛（MP）记分规则**。
 
-[![Version](https://img.shields.io/badge/version-1.9.4-blue)](https://github.com/baiwsh/Bridge-Platform/releases/tag/v1.9.4)
+[![Version](https://img.shields.io/badge/version-1.10.0-blue)](https://github.com/baiwsh/Bridge-Platform/releases/tag/v1.10.0)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](https://nodejs.org/)
 
@@ -17,6 +17,7 @@
 | 🤖 人机练习 | 与 AI 陪练对坐，熟悉精确制 / 自然制叫牌节奏，随时开桌无需等待；**v1.9.0 AI 升级**：记牌与剩余大牌推断、位置化跟牌、庄家统筹两手牌；**v1.9.1 AI 再升级**：叫牌引入短门调整点与联手长度/控制张评估（成局率与定约完成率双升、告别无脑冲满贯），打牌新增防守回攻同伴花色、庄家清将/送将吃/无将树立长套计划与防守忍让——千副基准牌配对均分 +24，逐副胜负 180:129；**AI 难度可选低 / 高**（低 = 基础叫牌 + 简单出牌，适合新手；建房时选定，牌桌与大厅均有标识） |
 | 💡 叫牌说明 | 叫牌过程中**点击任意叫品**（面板格子或牌前卡条）弹出含义卡：叫品角色（开叫 / 应叫 / 再叫 / 竞叫）、体系约定含义（与体系卡一致）、叫品方牌手名与 AI / 真人标识；**v1.9.2 修复**：窄屏下对手牌前的叫牌卡不再被中央信息层挡住，均可点开查看 |
 | 👤 账号体系 | 注册 / 登录，参赛成绩计入个人战绩与排行榜 |
+| 👥 好友与在线状态 | **v1.10.0 新增**：按用户名或昵称搜索牌友、发送 / 接受 / 拒绝 / 取消好友申请；接受后双方实时同步好友列表，按实际 WebSocket 连接显示在线 / 离线，同一账号多处登录也能正确识别；关系随账号数据持久化 |
 | 📖 两种叫牌体系 | 牌桌可选**精确制（Precision Club）**或**自然制（标准美式 / 二盖一）**，内置完整约定卡速查 |
 | 🧮 双人赛记分 | 复式定约计分 + 比赛分（Matchpoints）排名，与线下双人赛规则一致 |
 | 🏅 队式赛记分 | **v1.7.0 新增**：WBF 标准国际序分（IMP）换算，每副折算后累计，支持 MP / IMP 两种计分方式 |
@@ -84,6 +85,15 @@ npm run server
 npm run dev
 ```
 
+## 🌿 Git 开发架构
+
+- `main`：公网稳定版本，只接受发布与紧急修复分支。
+- `develop`：开发集成分支，功能验证后通过 PR 合入。
+- `feature/*`、`fix/*`：日常功能开发与问题修复。
+- `release/*`、`hotfix/*`：版本发布与生产紧急修复。
+
+完整分支生命周期、提交规范、测试要求和发布流程见 [开发协作指南](CONTRIBUTING.md)。
+
 ## 📦 生产部署（Ubuntu）
 
 ```bash
@@ -133,6 +143,7 @@ npx tsx imp-test.mts              # IMP 换算（50 个 WBF 边界取样）、�
 npx tsx ai-benchmark.mts          # AI 打牌水平对照：旧规则 vs 增强版（防守增益 / 庄家增益）
 npx tsx ai-benchmark-bidding.mts  # AI 叫牌质量对照：v1.9.0 引擎 vs v1.9.1 引擎（同牌同打牌引擎配对计分）
 node ws-test.mjs                  # 联机整场（双客户端 WebSocket）
+node friends-test.mjs             # 好友申请、权限、持久化与实时上下线（需先起 :8100 后端）
 node v180-verify.mjs              # v1.8.0 打牌体验（需先起 :8100 后端与 :7100 vite；桌面/手机双视口截图）
 ```
 

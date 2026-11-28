@@ -1,5 +1,5 @@
 // REST 客户端：账号与在线状态检测
-import type { PublicUser } from './protocol'
+import type { FriendSearchResult, FriendsState, PublicUser } from './protocol'
 
 const TOKEN_KEY = 'bh-token'
 
@@ -53,4 +53,16 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ nickname }),
     }),
+  friends: () => req<{ friends: FriendsState }>('/api/friends'),
+  searchFriends: (query: string) =>
+    req<{ users: FriendSearchResult[] }>(`/api/friends/search?q=${encodeURIComponent(query)}`),
+  sendFriendRequest: (userId: string) =>
+    req<{ ok: true }>('/api/friends/requests', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }),
+  acceptFriendRequest: (requestId: string) =>
+    req<{ ok: true }>(`/api/friends/requests/${encodeURIComponent(requestId)}/accept`, { method: 'PUT' }),
+  cancelFriendRequest: (requestId: string) =>
+    req<{ ok: true }>(`/api/friends/requests/${encodeURIComponent(requestId)}`, { method: 'DELETE' }),
 }

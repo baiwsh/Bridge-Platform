@@ -1,6 +1,6 @@
-// WebSocket 客户端：连接管理（自动重连）+ 大厅/牌局状态分发
+// WebSocket 客户端：连接管理（自动重连）+ 大厅/牌局/好友状态分发
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { type ClientMsg, type DailyState, type ServerMsg, type TableSummary, type ViewState } from './protocol'
+import { type ClientMsg, type DailyState, type FriendsState, type ServerMsg, type TableSummary, type ViewState } from './protocol'
 import { getToken } from './api'
 import { useStore } from './store'
 
@@ -9,6 +9,8 @@ export interface SocketState {
   tables: TableSummary[]
   view: ViewState | null
   daily: DailyState | null
+  /** 服务端推送的好友关系与实时在线状态；未连接时为 null */
+  friends: FriendsState | null
   lastError: string | null
   send: (msg: ClientMsg) => void
 }
@@ -22,6 +24,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [tables, setTables] = useState<TableSummary[]>([])
   const [view, setView] = useState<ViewState | null>(null)
   const [daily, setDaily] = useState<DailyState | null>(null)
+  const [friends, setFriends] = useState<FriendsState | null>(null)
   const [lastError, setLastError] = useState<string | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
 
@@ -53,6 +56,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         if (msg.t === 'tables') setTables(msg.tables)
         else if (msg.t === 'view') setView(msg.view)
         else if (msg.t === 'daily') setDaily(msg.daily)
+        else if (msg.t === 'friends') setFriends(msg.friends)
         else if (msg.t === 'error') {
           setLastError(msg.message)
           setTimeout(() => setLastError(null), 3500)
@@ -76,6 +80,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       wsRef.current?.close()
       wsRef.current = null
       setConnected(false)
+      setFriends(null)
     }
   }, [enabled])
 
@@ -89,8 +94,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   )
 
   const value = useMemo(
-    () => ({ connected, tables, view, daily, lastError, send }),
-    [connected, tables, view, daily, lastError, send]
+    () => ({ connected, tables, view, daily, friends, lastError, send }),
+    [connected, tables, view, daily, friends, lastError, send]
   )
 
   return <SocketCtx.Provider value={value}>{children}</SocketCtx.Provider>
