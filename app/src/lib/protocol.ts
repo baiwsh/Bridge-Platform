@@ -2,7 +2,7 @@
 import type { Seat, Strain, Doubled, Vul } from './bridge'
 import type { CardT, Suit } from './cards'
 import type { AuctionEntry, Call, FinalContract, TrickPlay } from './game'
-import type { BiddingSystem, ScoringMode, TableKind } from './data'
+import type { BiddingSystem, ScoringMode, TableKind, AiDifficulty } from './data'
 
 export type { Seat, CardT, Call, AuctionEntry, TrickPlay, FinalContract }
 
@@ -24,6 +24,8 @@ export interface TableSummary {
   boards: number
   seats: (string | null)[]
   status: 'waiting' | 'playing' | 'full'
+  /** AI 牌手难度（空位补位与托管 AI） */
+  difficulty?: AiDifficulty
 }
 
 export interface ScoreRowMsg {
@@ -44,6 +46,8 @@ export interface ViewState {
   scoring: ScoringMode
   boards: number
   boardNo: number
+  /** 本桌 AI 难度（低/高），创建牌桌时选定 */
+  difficulty?: AiDifficulty
   phase: 'lobby' | 'bidding' | 'play' | 'scored'
   dealer: Seat
   vul: Vul
@@ -59,6 +63,9 @@ export interface ViewState {
   proxyOn?: boolean
   proxySeat?: Seat | null
   proxyHand?: CardT[] | null
+  /** 庄家手出时开启摊牌：exposeHand=庄家剩余手牌（对全桌可见） */
+  exposeOn?: boolean
+  exposeHand?: CardT[] | null
   allHands: Record<Seat, CardT[]> | null
   counts: Record<Seat, number>
   auction: AuctionEntry[]
@@ -126,10 +133,11 @@ export interface DailyState {
 export type ClientMsg =
   | { t: 'watch'; tableId: string }
   | { t: 'unwatch' }
-  | { t: 'create'; name: string; system: BiddingSystem; scoring: ScoringMode; boards: number; kind: TableKind }
+  | { t: 'create'; name: string; system: BiddingSystem; scoring: ScoringMode; boards: number; kind: TableKind; difficulty?: AiDifficulty }
   | { t: 'join'; tableId: string }
   | { t: 'takeover'; tableId: string; seat: Seat }
   | { t: 'proxy'; on: boolean }
+  | { t: 'expose'; on: boolean }
   | { t: 'leave' }
   | { t: 'start' }
   | { t: 'bid'; call: Call }

@@ -57,6 +57,8 @@ export type BiddingSystem = 'precision' | 'natural'
 export type ScoringMode = 'mp' | 'imp'
 export type TableKind = 'quick' | 'friends' | 'bots' | 'event'
 export type TableStatus = 'waiting' | 'playing' | 'full'
+/** AI 牌手难度：low = 基础引擎（v1.9.0 叫牌 + 旧版出牌），high = 增强引擎（v1.9.1） */
+export type AiDifficulty = 'low' | 'high'
 
 export interface BridgeTable {
   id: string
@@ -67,9 +69,16 @@ export interface BridgeTable {
   seats: (string | null)[] // N E S W，null = 空位
   status: TableStatus
   boards: number
+  /** AI 牌手难度（人机练习 / 联机空位补的 AI） */
+  difficulty?: AiDifficulty
   private?: boolean
   code?: string
   hostId?: string
+}
+
+export const DIFFICULTY_LABEL: Record<AiDifficulty, string> = {
+  low: 'AI 难度 · 低',
+  high: 'AI 难度 · 高',
 }
 
 export const KIND_LABEL: Record<TableKind, string> = {
@@ -102,7 +111,7 @@ export function initialTables(): BridgeTable[] {
     { id: 't-101', name: '晨曦牌室', kind: 'quick', system: 'natural', scoring: 'mp', seats: ['bot-lily', 'bot-max', null, null], status: 'waiting', boards: 8 },
     { id: 't-102', name: '精确之道', kind: 'quick', system: 'precision', scoring: 'mp', seats: ['bot-ivy', 'bot-qin', 'bot-tao', null], status: 'waiting', boards: 8 },
     { id: 't-103', name: '四人成行', kind: 'quick', system: 'natural', scoring: 'imp', seats: ['bot-anna', 'bot-zhou', 'bot-dan', 'bot-kai'], status: 'full', boards: 12 },
-    { id: 't-104', name: '新手练习桌', kind: 'bots', system: 'natural', scoring: 'mp', seats: [null, 'bot-echo', null, 'bot-echo'], status: 'waiting', boards: 4 },
+    { id: 't-104', name: '新手练习桌', kind: 'bots', system: 'natural', scoring: 'mp', seats: [null, 'bot-echo', null, 'bot-echo'], status: 'waiting', boards: 4, difficulty: 'low' },
     { id: 't-105', name: '精确制练功房', kind: 'bots', system: 'precision', scoring: 'mp', seats: [null, 'bot-echo', null, 'bot-echo'], status: 'waiting', boards: 4 },
     { id: 't-106', name: '老友局 · 约战', kind: 'friends', system: 'natural', scoring: 'mp', seats: ['bot-mo', null, 'bot-rose', null], status: 'waiting', boards: 8, private: true, code: '2580' },
     { id: 't-107', name: '夜猫子牌局', kind: 'quick', system: 'precision', scoring: 'imp', seats: ['bot-ivy', 'bot-mo', null, null], status: 'waiting', boards: 12 },

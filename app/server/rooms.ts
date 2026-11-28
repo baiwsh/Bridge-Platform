@@ -14,8 +14,8 @@ import { cardId, dealHands, type CardT, type Suit } from '../src/lib/cards'
 import {
   auctionOver,
   callRules,
-  chooseBid,
-  choosePlay,
+  chooseBidFor,
+  choosePlayFor,
   getContract,
   legalPlays,
   nextSeat,
@@ -26,7 +26,7 @@ import {
   type FinalContract,
   type TrickPlay,
 } from '../src/lib/game'
-import { BOTS, initialTables, type BiddingSystem, type ScoringMode, type TableKind } from '../src/lib/data'
+import { BOTS, initialTables, type AiDifficulty, type BiddingSystem, type ScoringMode, type TableKind } from '../src/lib/data'
 import type { PublicUser, ScoreRowMsg, SeatPlayerInfo, TableSummary, ViewState } from '../src/lib/protocol'
 import { bumpGamesPlayed } from './db'
 
@@ -67,6 +67,8 @@ interface RoomGameState {
   trick: TrickPlay[]
   /** 本副已打出的全部牌（含当前墩），供 AI 记牌推断剩余大牌（v1.9.0） */
   playedCards: CardT[]
+  /** 已完成墩的完整记录（v1.9.1），供 AI 回攻同伴花色、判断同伴缺门 */
+  trickHistory: TrickPlay[][]
   tricksNS: number
   tricksEW: number
   passedOut: boolean
@@ -80,6 +82,8 @@ export class Room {
   system: BiddingSystem
   scoring: ScoringMode
   boards: number
+  /** AI 牌手难度（v1.9.1）：low = 基础引擎，high = 增强引擎 */
+  difficulty: AiDifficulty
   seats: Record<Seat, SeatHolder | null> = { N: null, E: null, S: null, W: null }
 
   /** 隐藏房（每日赛）：不出现在大厅列表，离开/断线不转托管 */
@@ -99,6 +103,8 @@ export class Room {
   private timer: NodeJS.Timeout | null = null
   /** 明手真人代打 AI 庄家：本副内庄家（与明手）的出牌由该 userId 操作 */
   private proxyBy: string | null = null
+  /** 庄家摊牌（明牌）：本副内庄家手出时全桌可见庄家的剩余手牌 */
+  private handExposed = false
   private onChange: () => void
 
   constructor(opts: {
@@ -108,6 +114,7 @@ export class Room {
     system: BiddingSystem
     scoring: ScoringMode
     boards: number
+    difficulty?: AiDifficulty
     onChange: () => void
     hidden?: boolean
     fixedBoardNo?: number
@@ -120,6 +127,7 @@ export class Room {
     this.system = opts.system
     this.scoring = opts.scoring
     this.boards = opts.boards
+    this.difficulty = opts.difficulty === 'low' ? 'low' : 'high'
     this.onChange = opts.onChange
     this.hidden = !!opts.hidden
     this.fixedBoardNo = opts.fixedBoardNo
@@ -187,6 +195,20 @@ export class Room {
     if (!h || h.kind !== 'bot' || h.managed) return '庄家不是 AI，不能代打'
     this.proxyBy = on ? userId : null
     this.schedule()
+    return null
+  }
+
+  /** 庄家手出时摊牌（明牌）：自己是庄家，或庄家是 AI（练习/旁观学习场景） */
+  setExpose(userId: string, on: boolean): string | null {
+    const gs = this.gs
+    if (!gs || gs.phase !== 'play' || !gs.contract) return '当前不能摊牌'
+    const mySeat = this.seatOf(userId)
+    if (mySeat === null) return '你不在座位上'
+    const declarer = gs.contract.declarer
+    const dh = this.seats[declarer]
+    if (mySeat !== declarer && (!dh || dh.kind !== 'bot' || !!dh.managed)) return '只有庄家本人可以在 AI 做庄时摊牌'
+    this.handExposed = on
+    this.onChange()
     return null
   }
 
@@ -278,6 +300,7 @@ export class Room {
       boards: this.boards,
       seats: SEATS.map((s) => this.seats[s]?.name ?? null),
       status: this.started ? 'playing' : filled >= 4 ? 'full' : 'waiting',
+      difficulty: this.difficulty,
     }
   }
 
@@ -308,6 +331,7 @@ export class Room {
   private newBoard(boardNo: number) {
     const dealer = boardDealer(boardNo)
     this.proxyBy = null // 每副重置代打状态
+    this.handExposed = false // 每副重置摊牌
     const hands = this.seedDeal ? this.seedDeal() : dealHands()
     this.gs = {
       hands,
@@ -321,6 +345,7 @@ export class Room {
       trump: null,
       trick: [],
       playedCards: [],
+      trickHistory: [],
       tricksNS: 0,
       tricksEW: 0,
       passedOut: false,
@@ -416,6 +441,8 @@ export class Room {
     const winNS = seatPartnership(winner) === 'NS'
     gs.tricksNS += winNS ? 1 : 0
     gs.tricksEW += winNS ? 0 : 1
+    // v1.9.1：收墩时即记入历史，AI 可见（回攻同伴花色 / 判断缺门）
+    gs.trickHistory = [...gs.trickHistory, gs.trick]
     // v1.9.0：最后一墩立即结算并无限期暂停（四张牌 + 四家牌留在桌面复盘），
     // 直到牌手点击「下一副」由 next() 重新发牌。LAST_TRICK_MS>0 时才交回 schedule 延时结算。
     if (gs.hands.N.length === 0 && gs.contract) {
@@ -492,7 +519,7 @@ export class Room {
     if (gs.phase === 'bidding') {
       if (!this.botDriven(gs.turn)) return
       this.timer = setTimeout(() => {
-        const call = chooseBid(gs.hands[gs.turn], gs.auction, gs.turn, this.system, {
+        const call = chooseBidFor(this.difficulty, gs.hands[gs.turn], gs.auction, gs.turn, this.system, {
           vul: gs.vul,
           scoring: this.scoring,
           boardNo: this.boardNo,
@@ -533,7 +560,7 @@ export class Room {
       if (this.proxyBy && (turn === gs.contract!.declarer || turn === dummy)) return
       if (!this.botDriven(decider)) return
       this.timer = setTimeout(() => {
-        const card = choosePlay(gs.hands[turn], gs.trick, gs.trump, turn, this.playContext(turn))
+        const card = choosePlayFor(this.difficulty, gs.hands[turn], gs.trick, gs.trump, turn, this.playContext(turn))
         this.applyPlay(turn, card)
         this.onChange()
         this.schedule()
@@ -554,6 +581,7 @@ export class Room {
     const mySideIsDeclarer = seatPartnership(seat) === seatPartnership(declarer)
     return {
       played: gs.playedCards,
+      history: gs.trickHistory,
       declarer,
       strain: c.strain,
       vul: gs.vul,
@@ -586,6 +614,7 @@ export class Room {
       tableName: this.name,
       system: this.system,
       scoring: this.scoring,
+      difficulty: this.difficulty,
       boards: this.boards,
       boardNo: this.boardNo,
       phase: this.started && gs ? gs.phase : 'lobby',
@@ -635,6 +664,12 @@ export class Room {
       base.proxyHand = base.proxyOn ? gs.hands[declarer] : null
     }
 
+    // 庄家摊牌（明牌）：开启后全桌可见庄家剩余手牌
+    if (gs.phase === 'play' && gs.contract && this.handExposed) {
+      base.exposeOn = true
+      base.exposeHand = gs.hands[gs.contract.declarer]
+    }
+
     // 我的行动权
     if (mySeat !== null) {
       if (gs.phase === 'bidding') {
@@ -675,6 +710,7 @@ export class TableManager {
         system: t.system,
         scoring: t.scoring,
         boards: t.boards,
+        difficulty: t.difficulty,
         onChange: () => this.emitChange(),
       })
       t.seats.forEach((s, i) => {
@@ -687,7 +723,7 @@ export class TableManager {
     }
   }
 
-  createTable(owner: PublicUser, opts: { name: string; system: BiddingSystem; scoring: ScoringMode; boards: number; kind: TableKind }): Room {
+  createTable(owner: PublicUser, opts: { name: string; system: BiddingSystem; scoring: ScoringMode; boards: number; kind: TableKind; difficulty?: AiDifficulty }): Room {
     const id = 't-' + Math.random().toString(36).slice(2, 8)
     const room = new Room({ id, ...opts, onChange: () => this.emitChange() })
     this.rooms.set(id, room)

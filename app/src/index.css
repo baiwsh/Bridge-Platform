@@ -85,19 +85,23 @@
 .card-face-lg {
   width: 81px;
   height: 108px;
-  font-size: clamp(14px, calc((100vw - 143px) / 14.6), 22px);
+  font-size: clamp(18px, calc((100vw - 120px) / 12), 26px);
 }
 .card-face-sm {
   width: 63px;
   height: 81px;
-  font-size: clamp(13px, calc((100vw - 143px) / 14.6), 20px);
+  font-size: clamp(16px, calc((100vw - 120px) / 12), 24px);
 }
 /* 桌面中央「本墩打出的四张牌」：手机受牌桌宽度限制只能用小一号（4 张要摆开成十字），
    桌面用大牌 */
 .card-face-trick {
   width: 63px;
   height: 81px;
-  font-size: clamp(14px, calc((100vw - 143px) / 14.6), 20px);
+  font-size: clamp(18px, calc((100vw - 120px) / 12), 26px);
+}
+/* 纵向牌堆只露出顶部一条窄边，点数与花色同行，字号另按窄边高度控制 */
+.spread-v .card-face-sm {
+  font-size: clamp(13px, calc((100vw - 143px) / 14.6), 18px);
 }
 
 @media (min-width: 640px) {
@@ -141,4 +145,71 @@
 @media (min-width: 1024px) {
   .spread-h.spread-sm { --ovx: -26px }
   .spread-h.spread-lg { --ovx: -46px }
+}
+
+/* 手机牌桌（v1.9.3）：参考全屏桥牌桌，上下手牌轻扇形展开；
+   复盘时两侧 13 张明牌收紧到中央竖带，叫牌卡移到内侧，不再压住上下手牌。 */
+@media (max-width: 639px) {
+  .spread-h .fan-card {
+    transform: rotate(var(--fan-angle, 0deg));
+    transform-origin: 50% 100%;
+  }
+  .spread-h .fan-top {
+    transform-origin: 50% 0%;
+  }
+  .mobile-review-fan.spread-v.spread-sm {
+    /* 随 Safari 实际可视高度收紧：844px 全高时保持 18px 间距，
+       600px 左右的短视口自动压缩，避免两侧牌再次挤到底部手牌。 */
+    --ovy: calc(clamp(11px, calc((100dvh - 445px) / 12), 18px) - 81px);
+  }
+  .mobile-review-fan .card-face-sm {
+    font-size: 15px;
+  }
+}
+
+/* Safari 地址栏 / 底部工具栏展开后的短视口：中央操作区改横排、
+   本墩区缩短，底部手牌用小牌身（角标不缩小），给上下牌区留出空间。 */
+@media (max-width: 639px) and (max-height: 700px) {
+  .seat-top {
+    top: 32px;
+    gap: 4px;
+  }
+  .trick-area {
+    height: 160px;
+  }
+  .trick-area .card-face-trick {
+    height: 72px;
+    font-size: 20px;
+  }
+  .trick-bottom {
+    top: 52%;
+  }
+  .spread-bottom .card-face-lg {
+    width: 63px;
+    height: 81px;
+    font-size: clamp(16px, calc((100vw - 120px) / 12), 24px);
+  }
+  .spread-bottom.spread-h.spread-lg {
+    --ovx: calc(min(26px, calc((100vw - 87px) / 12)) - 63px);
+  }
+  .dark-spread.flex-col > :not([hidden]) ~ :not([hidden]) {
+    margin-top: -50px;
+  }
+  .mobile-review-fan.spread-v.spread-sm {
+    --ovy: calc(clamp(11px, calc((100dvh - 445px) / 12), 18px) - 64px);
+  }
+  .mobile-review-fan .card-face-sm {
+    height: 64px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 639px) and (max-height: 600px) {
+  .mobile-review-fan.spread-v.spread-sm {
+    --ovy: calc(clamp(11px, calc((100dvh - 445px) / 12), 18px) - 58px);
+  }
+  .mobile-review-fan .card-face-sm {
+    height: 58px;
+    font-size: 12px;
+  }
 }

@@ -19,6 +19,7 @@ import {
   SCORING_LABEL,
   SYSTEM_LABEL,
   seatDisplay,
+  type AiDifficulty,
   type BiddingSystem,
   type BridgeTable,
   type ScoringMode,
@@ -81,6 +82,7 @@ function TableCard({ t, onAuthNeeded, onJoin, onLeave, onWatch }: { t: BridgeTab
         <div className="flex gap-1.5">
           <Badge variant="outline" className="text-xs">{SYSTEM_LABEL[t.system]}</Badge>
           <Badge variant="outline" className="text-xs">{SCORING_LABEL[t.scoring]}</Badge>
+          {t.difficulty && <Badge variant="outline" className="text-xs">{t.difficulty === 'low' ? 'AI 难度 · 低' : 'AI 难度 · 高'}</Badge>}
           {t.private && t.code && <Badge variant="outline" className="text-xs">约战码 {t.code}</Badge>}
         </div>
 
@@ -130,6 +132,7 @@ export default function Lobby() {
   const [system, setSystem] = useState<BiddingSystem>('natural')
   const [scoring, setScoring] = useState<ScoringMode>('mp')
   const [boards, setBoards] = useState('8')
+  const [difficulty, setDifficulty] = useState<AiDifficulty>('high')
   const [isPrivate, setIsPrivate] = useState(false)
 
   // 联机模式：牌桌列表来自服务端
@@ -162,7 +165,7 @@ export default function Lobby() {
     if (!user) return setAuthOpen(true)
     const tableName = name.trim() || `${user.nickname} 的牌桌`
     if (isOnline) {
-      socket!.send({ t: 'create', name: tableName, system, scoring, boards: parseInt(boards), kind })
+      socket!.send({ t: 'create', name: tableName, system, scoring, boards: parseInt(boards), kind, difficulty })
       setPendingTable(tableName)
       setCreateOpen(false)
       return
@@ -174,6 +177,7 @@ export default function Lobby() {
       system,
       scoring,
       boards: parseInt(boards),
+      difficulty,
       private: isPrivate,
       code,
     })
@@ -295,6 +299,21 @@ export default function Lobby() {
                         </SelectContent>
                       </Select>
                     </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>AI 难度（空位补位与托管的 AI 牌手）</Label>
+                    <RadioGroup value={difficulty} onValueChange={(v) => setDifficulty(v as AiDifficulty)} className="grid grid-cols-2 gap-2">
+                      <Label className={`flex cursor-pointer flex-col gap-0.5 rounded-md border p-3 ${difficulty === 'low' ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-900/40' : ''}`}>
+                        <RadioGroupItem value="low" className="sr-only" />
+                        <span className="font-medium">低</span>
+                        <span className="text-xs text-muted-foreground">基础叫牌 + 简单出牌，适合新手熟悉规则</span>
+                      </Label>
+                      <Label className={`flex cursor-pointer flex-col gap-0.5 rounded-md border p-3 ${difficulty === 'high' ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-900/40' : ''}`}>
+                        <RadioGroupItem value="high" className="sr-only" />
+                        <span className="font-medium">高</span>
+                        <span className="text-xs text-muted-foreground">记牌推断、做庄与防守计划、完整叫牌评估</span>
+                      </Label>
+                    </RadioGroup>
                   </div>
                   <div className="flex items-center justify-between rounded-md border p-3">
                     <div>

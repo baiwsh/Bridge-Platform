@@ -132,11 +132,12 @@ export default function OnlineGameTable({ tableId, onExit }: { tableId: string; 
   // ---------- 对局阶段 ----------
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
-      <div className="relative min-h-[600px] overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-700 via-emerald-800 to-emerald-900 p-2 shadow-inner ring-4 ring-amber-900/50 sm:min-h-[800px] sm:p-3 sm:ring-8">
+      <div className="bridge-table relative h-[calc(100dvh-4.5rem)] min-h-[500px] overflow-hidden rounded-none bg-gradient-to-br from-emerald-700 via-emerald-800 to-emerald-900 p-2 shadow-inner ring-0 ring-amber-900/50 sm:h-auto sm:min-h-[800px] sm:rounded-2xl sm:p-3 sm:ring-8">
         <div className="absolute left-2 top-2 flex max-w-[62%] flex-wrap gap-1 sm:left-3 sm:top-3 sm:gap-1.5 [&>*]:max-sm:text-[10px]">
           <Badge className="bg-emerald-950/70 text-emerald-100">第 {v.boardNo}/{v.boards} 副</Badge>
           <Badge className="bg-emerald-950/70 text-emerald-100">{VUL_LABEL[v.vul]}</Badge>
           <Badge className="bg-emerald-950/70 text-emerald-100">{SEAT_CN[v.dealer]} 开叫</Badge>
+          {v.difficulty && <Badge className="bg-emerald-950/70 text-emerald-100">AI 难度 · {v.difficulty === 'low' ? '低' : '高'}</Badge>}
           {v.passedOut && <Badge className="bg-amber-500 text-emerald-950">上把流局 · 已重发</Badge>}
           <Badge className="bg-emerald-950/70 text-emerald-300"><Wifi className="mr-1 h-3 w-3" />联机</Badge>
           {!mySeat && <Badge className="bg-sky-600 text-white"><Eye className="mr-1 h-3 w-3" />旁观中</Badge>}
@@ -171,6 +172,7 @@ export default function OnlineGameTable({ tableId, onExit }: { tableId: string; 
               }
               calls={seatCallChips(v.auction, seat, v.system)}
               onCallInfo={setInfoIdx}
+              mobileReview={v.phase === 'scored' && reviewing}
             />
           )
         })}
@@ -194,7 +196,7 @@ export default function OnlineGameTable({ tableId, onExit }: { tableId: string; 
           </BiddingOverlay>
         )}
 
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+        <div className={cn('absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2', !(v.phase === 'scored' && v.result && !reviewing) && 'pointer-events-none')}>
           {v.phase === 'bidding' ? null : v.phase === 'scored' && v.result && !reviewing ? (
             <ResultCard
               row={v.result}
@@ -209,7 +211,8 @@ export default function OnlineGameTable({ tableId, onExit }: { tableId: string; 
               onReview={() => setReviewing(true)}
             />
           ) : (
-            <div className="flex flex-col items-center gap-2">
+            <div className="pointer-events-none flex flex-col items-center gap-2">
+              <div className="flex flex-col items-center gap-2 max-sm:flex-row max-sm:flex-wrap max-sm:justify-center">
               {v.contract && (
                 <div className="rounded-full bg-emerald-950/80 px-3 py-1 text-xs whitespace-nowrap text-emerald-100 shadow">
                   定约 <b className={cn((v.contract.strain === 'H' || v.contract.strain === 'D') && 'text-rose-300')}>
@@ -222,17 +225,30 @@ export default function OnlineGameTable({ tableId, onExit }: { tableId: string; 
                 <Button
                   size="sm"
                   variant={v.proxyOn ? 'default' : 'outline'}
-                  className={cn('h-7 px-2.5 text-xs', v.proxyOn ? 'bg-amber-400 text-emerald-950 hover:bg-amber-300' : 'border-amber-300/60 bg-emerald-950/60 text-amber-200 hover:bg-emerald-900')}
+                  className={cn('pointer-events-auto h-7 px-2.5 text-xs', v.proxyOn ? 'bg-amber-400 text-emerald-950 hover:bg-amber-300' : 'border-amber-300/60 bg-emerald-950/60 text-amber-200 hover:bg-emerald-900')}
                   onClick={() => send({ t: 'proxy', on: !v.proxyOn })}
                 >
                   <Hand className="mr-1 h-3 w-3" />
                   {v.proxyOn ? '交还 AI 出牌' : '代打同伴（AI 庄家）'}
                 </Button>
               )}
-              <div className="relative h-[200px] w-[calc(100vw-166px)] sm:h-[316px] sm:w-[376px]">
+              {/* 打牌阶段可摊牌（明牌）：开启后本副持续明放，直至收起 */}
+              {v.phase === 'play' && v.contract && mySeat !== null && (mySeat === v.contract.declarer || v.players[v.contract.declarer].bot) && (
+                <Button
+                  size="sm"
+                  variant={v.exposeOn ? 'default' : 'outline'}
+                  className={cn('pointer-events-auto h-7 px-2.5 text-xs', v.exposeOn ? 'bg-amber-400 text-emerald-950 hover:bg-amber-300' : 'border-amber-300/60 bg-emerald-950/60 text-amber-200 hover:bg-emerald-900')}
+                  onClick={() => send({ t: 'expose', on: !v.exposeOn })}
+                >
+                  <Eye className="mr-1 h-3 w-3" />
+                  {v.exposeOn ? '收起摊牌' : '摊牌（明牌）'}
+                </Button>
+              )}
+              </div>
+              <div className="trick-area relative h-[200px] w-[calc(100vw-166px)] sm:h-[316px] sm:w-[376px]">
                 {v.trick.map((p) => {
                   const pos = posOf(p.seat)
-                  const offset = { bottom: 'left-1/2 top-[58%] -translate-x-1/2', top: 'left-1/2 top-[6%] -translate-x-1/2', left: 'left-0 top-1/2 -translate-y-1/2 sm:left-[8%]', right: 'right-0 top-1/2 -translate-y-1/2 sm:right-[8%]' }[pos]
+                  const offset = { bottom: 'trick-bottom left-1/2 top-[58%] -translate-x-1/2', top: 'left-1/2 top-[6%] -translate-x-1/2', left: 'left-0 top-1/2 -translate-y-1/2 sm:left-[8%]', right: 'right-0 top-1/2 -translate-y-1/2 sm:right-[8%]' }[pos]
                   return (
                     <div key={cardId(p.card)} className={cn('absolute', offset)}>
                       <PlayingCard card={p.card} trick />
@@ -245,6 +261,21 @@ export default function OnlineGameTable({ tableId, onExit }: { tableId: string; 
                   </div>
                 )}
               </div>
+              {/* 摊牌区：庄家手牌明放桌面（本副持续），轮到庄家手出且由我决策时可从摊牌中点选 */}
+              {v.exposeOn && v.exposeHand && v.contract && (
+                <div className="pointer-events-auto flex spread-h spread-sm [&>*:not(:first-child)]:ml-[var(--ovx,0px)] [&>*:not(:first-child)]:mt-[var(--ovy,0px)]">
+                  {v.exposeHand.map((c) => (
+                    <PlayingCard
+                      key={cardId(c)}
+                      card={c}
+                      small
+                      corner="stack"
+                      playable={v.myTurn && v.turn === v.contract!.declarer && legalIds.has(cardId(c))}
+                      onClick={v.myTurn && v.turn === v.contract!.declarer && legalIds.has(cardId(c)) ? () => send({ t: 'play', card: c }) : undefined}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -287,7 +318,14 @@ export default function OnlineGameTable({ tableId, onExit }: { tableId: string; 
 
         {/* 叫品含义弹卡 */}
         {infoIdx !== null && v.auction[infoIdx] && (
-          <CallInfoCard auction={v.auction} idx={infoIdx} system={v.system} onClose={() => setInfoIdx(null)} />
+          <CallInfoCard
+            auction={v.auction}
+            idx={infoIdx}
+            system={v.system}
+            seatName={v.players[v.auction[infoIdx].seat]?.name}
+            bot={v.players[v.auction[infoIdx].seat]?.bot}
+            onClose={() => setInfoIdx(null)}
+          />
         )}
       </div>
 

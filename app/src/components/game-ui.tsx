@@ -1,5 +1,5 @@
 // 牌桌共享 UI 组件：本地单机（GameTable）与联机（OnlineGameTable）复用
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Bot, User, RotateCcw, AlertCircle } from 'lucide-react'
@@ -156,11 +156,17 @@ export function CallInfoCard({
   auction,
   idx,
   system,
+  seatName,
+  bot,
   onClose,
 }: {
   auction: AuctionEntry[]
   idx: number
   system: BiddingSystem
+  /** 叫品方牌手名（真人昵称或 AI 名） */
+  seatName?: string
+  /** 叫品方是否为 AI（含真人断线托管） */
+  bot?: boolean
   onClose: () => void
 }) {
   const m = callMeaning(auction, idx, system)
@@ -180,6 +186,12 @@ export function CallInfoCard({
           </span>
           {m.role && <Badge variant="outline" className="text-[10px]">{m.role}</Badge>}
         </div>
+        {(seatName || bot !== undefined) && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            叫品方：{seatName ?? '未知'}
+            {bot ? '（AI）' : '（真人）'}
+          </p>
+        )}
         <div className="mt-2 space-y-1">
           {m.lines.map((ln, i) => (
             <p key={i} className="text-xs leading-relaxed text-slate-700 dark:text-slate-200">{ln}</p>
@@ -363,6 +375,9 @@ export function AuctionPanel({
       {auction.length === 0 && !contract && (
         <div className="py-1 text-center text-[11px] text-muted-foreground">尚无叫品</div>
       )}
+      {auction.length > 0 && (
+        <div className="pt-1 text-center text-[10px] text-muted-foreground">点击任意叫品查看含义</div>
+      )}
       {contract && vul !== undefined && (
         <div className="mt-1.5 rounded-lg bg-emerald-50 p-1.5 text-center text-xs dark:bg-emerald-900/40">
           定约：<b className={cn((contract.strain === 'H' || contract.strain === 'D') && 'text-rose-600')}>
@@ -425,6 +440,7 @@ export function SeatArea({
   onTakeover,
   calls,
   onCallInfo,
+  mobileReview = false,
 }: {
   seat: Seat
   pos: 'bottom' | 'left' | 'top' | 'right'
@@ -442,11 +458,15 @@ export function SeatArea({
   onTakeover?: () => void // 旁观者接管该 AI 座位
   calls?: CallChip[] // 该座位已叫的叫品，展示在自己牌前（靠桌心一侧）
   onCallInfo?: (idx: number) => void // 点击叫品查看体系含义
+  /** 手机复盘：左右明牌收紧，座位名隐藏、叫牌卡移到内侧（v1.9.3） */
+  mobileReview?: boolean
 }) {
+  const horizontal = pos === 'bottom' || pos === 'top'
   const nameTag = (
     <div
       className={cn(
         'flex max-w-[10rem] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium shadow sm:max-w-none sm:px-2.5 sm:text-xs',
+        mobileReview && pos !== 'bottom' && 'max-sm:hidden',
         active ? 'bg-amber-400 text-emerald-950' : 'bg-emerald-950/70 text-emerald-100'
       )}
     >
@@ -473,7 +493,6 @@ export function SeatArea({
     </div>
   )
 
-  const horizontal = pos === 'bottom' || pos === 'top'
   const cardSmall = !isUser && !userPlayTurn
   // 重叠幅度交给 CSS（index.css 的 .spread-*）：手机上按视口自适应，
   // 保证「13 张不溢出牌桌」且「每张牌的角标完整可见」，桌面沿用固定值。
@@ -483,11 +502,13 @@ export function SeatArea({
   const spreadCls = cn(
     horizontal ? 'spread-h' : 'spread-v flex-col',
     cardSmall ? 'spread-sm' : 'spread-lg',
+    `spread-${pos}`,
+    mobileReview && !horizontal && 'mobile-review-fan',
     '[&>*:not(:first-child)]:ml-[var(--ovx,0px)] [&>*:not(:first-child)]:mt-[var(--ovy,0px)]'
   )
   const posCls = {
     bottom: 'bottom-1.5 left-1/2 -translate-x-1/2 flex-col items-center sm:bottom-2',
-    top: 'top-14 left-1/2 -translate-x-1/2 flex-col items-center sm:top-9',
+    top: 'top-10 left-1/2 -translate-x-1/2 flex-col items-center sm:top-9',
     left: 'left-1 top-1/2 -translate-y-1/2 flex-col items-start sm:left-2 sm:items-center',
     right: 'right-1 top-1/2 -translate-y-1/2 flex-col items-end sm:right-2 sm:items-center',
   }[pos]
@@ -497,7 +518,10 @@ export function SeatArea({
     <div
       className={cn(
         'flex flex-wrap gap-0.5 rounded-md bg-emerald-950/40 p-0.5',
-        horizontal ? 'max-w-[12rem] justify-center sm:max-w-[16rem]' : 'max-w-[5.5rem] sm:max-w-[7rem]'
+        horizontal ? 'max-w-[12rem] justify-center sm:max-w-[16rem]' : 'max-w-[5.5rem] sm:max-w-[7rem]',
+        mobileReview && !horizontal && 'max-sm:absolute max-sm:top-[8%] max-sm:z-10',
+        mobileReview && pos === 'left' && 'max-sm:left-[calc(100%+4px)]',
+        mobileReview && pos === 'right' && 'max-sm:right-[calc(100%+4px)]'
       )}
     >
       {calls.map((c, i) =>
@@ -532,27 +556,32 @@ export function SeatArea({
   )
 
   return (
-    <div className={cn('absolute flex gap-1.5', posCls)}>
+    <div className={cn('absolute flex gap-1.5', `seat-${pos}`, posCls)}>
       {pos !== 'bottom' && nameTag}
       {pos === 'bottom' && callStrip}
       {faceUp && cards ? (
         // 明牌（自己 / 明手）：角标方向与堆叠方向匹配，保证每张牌的点数与花色可读
         <div className={cn('flex', spreadCls)}>
-          {cards.map((c) => (
-            <PlayingCard
+          {cards.map((c, i) => (
+            <div
               key={cardId(c)}
-              card={c}
-              small={cardSmall}
-              corner={corner}
-              playable={userPlayTurn && legalIds.has(cardId(c))}
-              onClick={userPlayTurn && legalIds.has(cardId(c)) ? () => onPlay(c) : undefined}
-            />
+              className={cn('fan-card', `fan-${pos}`)}
+              style={{ '--fan-angle': `${(i - (cards.length - 1) / 2) * 1.0}deg` } as CSSProperties}
+            >
+              <PlayingCard
+                card={c}
+                small={cardSmall}
+                corner={corner}
+                playable={userPlayTurn && legalIds.has(cardId(c))}
+                onClick={userPlayTurn && legalIds.has(cardId(c)) ? () => onPlay(c) : undefined}
+              />
+            </div>
           ))}
           {cards.length === 0 && <div className="text-xs text-emerald-200/50">已出完</div>}
         </div>
       ) : (
         // 暗牌堆最多画 5 张且无角标，用固定重叠即可
-        <div className={cn('flex items-center', horizontal ? '-space-x-[30px] sm:-space-x-[26px]' : 'flex-col -space-y-[40px] sm:-space-y-[50px]')}>
+        <div className={cn('dark-spread flex items-center', horizontal ? '-space-x-[30px] sm:-space-x-[26px]' : 'flex-col -space-y-[40px] sm:-space-y-[50px]')}>
           {Array.from({ length: Math.min(cardCount, 5) }).map((_, i) => (
             <PlayingCard key={i} faceDown small />
           ))}

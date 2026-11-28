@@ -185,6 +185,7 @@ wss.on('connection', (ws, req) => {
           scoring: msg.scoring === 'imp' ? 'imp' : 'mp',
           boards: [4, 8, 12, 16].includes(msg.boards) ? msg.boards : 8,
           kind: ['quick', 'friends', 'bots'].includes(msg.kind) ? msg.kind : 'quick',
+          difficulty: msg.difficulty === 'low' ? 'low' : 'high',
         })
         break
       }
@@ -232,6 +233,11 @@ wss.on('connection', (ws, req) => {
       case 'proxy': {
         const room = roomOf(user.id)
         err = room ? room.setProxy(user.id, !!msg.on) : '你不在任何牌桌'
+        break
+      }
+      case 'expose': {
+        const room = roomOf(user.id)
+        err = room ? room.setExpose(user.id, !!msg.on) : '你不在任何牌桌'
         break
       }
       case 'leave': {

@@ -9,7 +9,7 @@ import {
   suitCount,
   longestSuit,
 } from './cards'
-import type { BiddingSystem, ScoringMode } from './data'
+import type { AiDifficulty, BiddingSystem, ScoringMode } from './data'
 
 /**
  * v1.9.0：AI 叫牌上下文（公开信息，不含任何暗牌）。
@@ -141,7 +141,10 @@ function partnerMin(auction: AuctionEntry[], seat: Seat, system: BiddingSystem):
   }
   const last = meaningful[meaningful.length - 1].call as Bid
   const prev = meaningful.length > 1 ? (meaningful[meaningful.length - 2].call as Bid) : null
-  const isFirstBid = meaningful.length === 1 && entries[0].call.type === 'bid'
+  // 只有同伴就是整副开叫人（拍卖第一个叫品且是叫牌）时，才按开叫点力表解读
+  const isFirstBid =
+    meaningful.length === 1 && entries[0].call.type === 'bid' &&
+    auction.length > 0 && auction[0].seat === partner && auction[0].call.type === 'bid'
 
   // 开叫类
   if (isFirstBid) {
@@ -160,15 +163,21 @@ function partnerMin(auction: AuctionEntry[], seat: Seat, system: BiddingSystem):
   }
   // 应叫 / 再叫
   if (last.strain === 'NT') {
-    if (last.level === 1) return 6
+    // 同伴先叫过花色再叫回无将（开叫人无将再叫）≈ 12–14；纯无将应叫 ≈ 8+
+    if (last.level === 1) return prev ? 12 : 8
     if (last.level === 2) return 11
     return 13
   }
   if (prev && prev.strain === last.strain) {
     // 加叫同伴
-    return last.level === 2 ? 6 : last.level === 3 ? 11 : 13
+    return last.level === 2 ? 6 : last.level === 3 ? 11 : last.level === 4 ? 13 : 16
   }
-  return last.level === 1 ? 6 : 11
+  // 加叫我方首家花色（同伴应叫即加叫，如 1♠-3♠）：按加叫点力表而非新套点力表
+  const firstBid = auction.find((a) => a.call.type === 'bid')
+  if (firstBid && (firstBid.call as Bid).strain === last.strain) {
+    return last.level === 2 ? 6 : last.level === 3 ? 10 : last.level === 4 ? 13 : 16
+  }
+  return last.level === 1 ? 8 : last.level === 2 ? 11 : last.level === 3 ? 13 : 16
 }
 
 /** 找到同伴展示过的最长花色（视为配合候选） */
@@ -238,7 +247,7 @@ function opening(hand: CardT[], system: BiddingSystem): Call {
       return counts.C >= 4 ? bid(1, 'D') : bid(1, 'C')
     }
   }
-  // 弱二阻击
+  // 弱二阻击：6 张套、低点
   const long = ev.longest
   if (H >= 6 && counts[long] >= 6 && long !== 'C') return bid(2, long)
   return pass
@@ -352,9 +361,20 @@ function respondRaw(
     const fit = isMajor ? support >= 3 : support >= 4
 
     if (fit) {
-      if (H >= 13) return bid(isMajor ? 4 : 5, opening.strain)
+      // 短门调整点：缺门 5、单张 3、双张 1（将牌本身的短门不计）——
+      // 4-4-4-1 带单张的 10 点和均型 10 点价值天差地别
+      const adj = H + shortnessAdj(hand, oSuit)
+      if (support >= 4 || !isMajor) {
+        // 低花成局要实打实的点力（短门点不可靠），且不叫爆：弱牌只邀到 3 阶
+        if (isMajor ? adj >= 13 : adj >= 13 && H >= 12) return bid(isMajor ? 4 : 5, opening.strain)
+        if (adj >= 10) return bid(3, opening.strain)
+        if (adj >= 6) return bid(2, opening.strain)
+        return pass
+      }
+      // 三张支持高花：牌力要求比四张支持高一档
+      if (H >= 14) return bid(4, opening.strain)
       if (H >= 11) return bid(3, opening.strain)
-      if (H >= 6) return bid(2, opening.strain)
+      if (H >= 7) return bid(2, opening.strain)
       return pass
     }
     if (H < 6) return pass
@@ -376,19 +396,36 @@ function rebid(hand: CardT[], auction: AuctionEntry[], seat: Seat, system: Biddi
   const ev = evalHand(hand)
   const H = ev.hcp
   const pMin = partnerMin(auction, seat, system)
-  const combined = H + pMin
+  let combined = H + pMin
   const pSuit = partnerSuit(auction, seat)
   const mSuit = myLastSuit(auction, seat)
 
-  // v1.9.0：局况与记分制影响「值得一搏」的阈值——有局 / IMP 时成局与满贯的收益明显更高
+  // 局况与记分制影响「值得一搏」的阈值——有局 / IMP 时成局与满贯的收益明显更高
   const vul = ctx.vul ?? 'none'
   const ourVul = vul === 'both' || vul === seatPartnership(seat)
   const aggressive = ctx.scoring === 'imp' || ourVul
-  const slamAt = aggressive ? 32 : 33
+  const slamAt = aggressive ? 31 : 32
   const gameAt = aggressive ? 24 : 25
 
-  // 同伴已叫到局/满贯 → 收兵（满贯边缘再试探从简）
   const lb = lastBid(auction)
+
+  // 惩罚性加倍：敌方叫到成局以上、主打花色被我们整墩持有（4+ 张且含两张顶张大牌）
+  if (
+    lb && lb.call.type === 'bid' &&
+    seatPartnership(lb.seat) !== seatPartnership(seat) &&
+    lb.call.level >= 4 && lb.call.strain !== 'NT'
+  ) {
+    const s = strainToSuit(lb.call.strain)!
+    const their = suitCards(hand, s)
+    if (their.length >= 4 && their.filter((c) => c.rank >= 12).length >= 2) return { type: 'X' }
+  }
+
+  // 敌方已握有当前定约：不再向上争叫（除非上面的惩罚加倍），把空间留给敌方犯错
+  if (lb && lb.call.type === 'bid' && seatPartnership(lb.seat) !== seatPartnership(seat)) {
+    return pass
+  }
+
+  // 同伴已叫到局/满贯 → 收兵（满贯边缘再试探从简）
   if (lb && lb.call.type === 'bid' && seatPartnership(lb.seat) === seatPartnership(seat)) {
     const cb = lb.call
     const isGame = (cb.strain === 'NT' && cb.level >= 3) || ((cb.strain === 'H' || cb.strain === 'S') && cb.level >= 4) || cb.level >= 5
@@ -403,9 +440,36 @@ function rebid(hand: CardT[], auction: AuctionEntry[], seat: Seat, system: Biddi
   }
   if (!fitStrain && mSuit && pSuit === mSuit) fitStrain = mSuit
 
+  // 长度点：自己将牌第 5 张起每张 +1；联手将牌长度估计（同伴开叫高花按 5 张、加叫我方套按 3 张）
+  let fitLen = 0
+  if (fitStrain && fitStrain !== 'NT') {
+    const s = strainToSuit(fitStrain)!
+    const myLen = suitCount(hand, s)
+    if (mSuit === fitStrain) combined += Math.max(0, myLen - 4)
+    const partnerLen = pSuit === fitStrain ? (pMin >= 12 ? 5 : 4) : 3
+    fitLen = myLen + partnerLen
+  }
+
+  const myControls = controlsOf(hand)
   if (combined >= slamAt) {
-    if (fitStrain && fitStrain !== 'NT') return tryBid(6, fitStrain, rules)
-    return tryBid(6, 'NT', rules)
+    if (!fitStrain || fitStrain === 'NT') {
+      // 无将满贯：需要实打实的联手大牌（估计值上浮两点才够格），且自己这手有控制张；
+      // 不够格则继续走成局逻辑（停在 3NT），而不是放过同伴一阶叫品
+      if (combined >= slamAt + 2 && myControls >= 3) return tryBid(6, 'NT', rules)
+    } else {
+      // 花色满贯：需要联手将牌 ≥8 张，且控制张足够（防对方一上手就兑现两副 A）
+      const fitOK = fitLen >= 8
+      const sure =
+        combined >= slamAt + 3 ||
+        (myControls >= 4 && combined >= slamAt + 1) ||
+        myControls >= 5
+      if (fitOK && sure) {
+        return tryBid(6, fitStrain, rules)
+      }
+      // 满贯边缘：叫 5 阶将牌邀请，同伴按同公式再评估（同伴 5 阶邀请按 16 点计）
+      const inv = tryBid(5, fitStrain, rules)
+      if (inv.type === 'bid') return inv
+    }
   }
   if (combined >= gameAt) {
     if (fitStrain === 'H' || fitStrain === 'S') return tryBid(4, fitStrain, rules)
@@ -414,6 +478,14 @@ function rebid(hand: CardT[], auction: AuctionEntry[], seat: Seat, system: Biddi
       return tryBid(3, 'NT', rules)
     }
     return tryBid(3, 'NT', rules)
+  }
+  // 一阶花色定约没被加叫时，开叫人 12+ 均型不「一阶就停」：再叫最低无将，
+  // 给同伴一次按点力进局的机会（真实桥牌里开叫人极少直接 pass）；
+  // 手持 4+ 张将牌的加叫由上面的成局逻辑负责，这里只处理三张支持/无支持
+  const support4 = fitStrain && fitStrain !== 'NT' && suitCount(hand, strainToSuit(fitStrain)!) >= 4
+  if (!support4 && H >= 12 && ev.balanced) {
+    const nt = tryBid(1, 'NT', rules)
+    if (nt.type === 'bid' && nt.level <= 2) return nt
   }
   return pass
 }
@@ -486,6 +558,8 @@ function hcpOf(cards: CardT[]): number {
 export interface PlayContext {
   /** 本副已打出的牌（含当前墩），用于推断剩余大牌 */
   played?: CardT[]
+  /** 已完成墩的完整记录（不含当前墩），用于回攻同伴花色、判断同伴缺门等 */
+  history?: TrickPlay[][]
   declarer?: Seat | null
   strain?: Strain | null
   vul?: Vul
@@ -515,6 +589,52 @@ function outstandingHigher(suit: Suit, rank: number, hand: CardT[], trick: Trick
 /** 确定赢张：同花色外面已没有更大的牌（不计将吃） */
 function isBoss(card: CardT, hand: CardT[], trick: TrickPlay[], ctx: PlayContext): boolean {
   return outstandingHigher(card.suit, card.rank, hand, trick, ctx) === 0
+}
+
+/** 某花色已见张数（自己手牌 + 当前墩 + 已出牌 + 庄家方可见的另一手） */
+function suitSeenCount(suit: Suit, hand: CardT[], trick: TrickPlay[], ctx: PlayContext): number {
+  const seen = new Set<string>()
+  for (const c of hand) seen.add(cardId(c))
+  for (const p of trick) seen.add(cardId(p.card))
+  for (const c of ctx.played ?? []) seen.add(cardId(c))
+  for (const c of ctx.partnerHand ?? []) seen.add(cardId(c))
+  let n = 0
+  for (let r = 2; r <= 14; r++) if (seen.has(`${suit}${r}`)) n++
+  return n
+}
+
+/** 某花色外面还剩几张（整副 13 张减去已见） */
+function suitOutstanding(suit: Suit, hand: CardT[], trick: TrickPlay[], ctx: PlayContext): number {
+  return 13 - suitSeenCount(suit, hand, trick, ctx)
+}
+
+/** 同伴是否在某花色上已显示缺门（历史墩中从未跟出该花色；无信息时不推断） */
+function partnerVoid(suit: Suit, seat: Seat, ctx: PlayContext): boolean {
+  const partner = partnerOf(seat)
+  const history = ctx.history ?? []
+  if (history.length === 0) return false
+  for (const t of history) {
+    if (t.some((p) => p.seat === partner && p.card.suit === suit)) return false
+  }
+  return true
+}
+
+/** 控制张：A=2、K=1（满贯叫牌用） */
+function controlsOf(hand: CardT[]): number {
+  return hand.reduce((s, c) => s + (c.rank === 14 ? 2 : c.rank === 13 ? 1 : 0), 0)
+}
+
+/** 短门牌点调整（已找到配合后）：缺门 5、单张 3、双张 1（该套本身不计） */
+function shortnessAdj(hand: CardT[], trumpSuit: Suit): number {
+  let adj = 0
+  for (const s of ['C', 'D', 'H', 'S'] as Suit[]) {
+    if (s === trumpSuit) continue
+    const n = suitCount(hand, s)
+    if (n === 0) adj += 5
+    else if (n === 1) adj += 3
+    else if (n === 2) adj += 1
+  }
+  return adj
 }
 
 /** 旧版规则，保留作基准对照（benchmark 用；生产只调 choosePlay） */
@@ -561,8 +681,38 @@ function basicLead(hand: CardT[], trump: Suit | null): CardT {
   return lowest(chosen)
 }
 
-/** 增强版首攻 / 领出 */
-function leadCard(hand: CardT[], trump: Suit | null, ctx: PlayContext, openingLead: boolean): CardT {
+/** 增强版首攻 / 领出（v1.9.1：防守方回攻同伴花色；庄家方做庄计划统筹两手牌） */
+function leadCard(hand: CardT[], trump: Suit | null, ctx: PlayContext, openingLead: boolean, seat: Seat): CardT {
+  const isDeclSide = ctx.declarer != null && seatPartnership(seat) === seatPartnership(ctx.declarer)
+
+  // —— 庄家方领出：做庄计划（统筹明手与庄家两手牌）——
+  if (!openingLead && isDeclSide && ctx.partnerHand) {
+    const plan = declarerPlan(hand, ctx.partnerHand, trump, ctx)
+    if (plan) return plan
+  }
+
+  // —— 防守方领出：优先回攻同伴领过的花色 ——
+  if (!openingLead && !isDeclSide) {
+    const partnerLeads = (ctx.history ?? [])
+      .filter((t) => t.length > 0 && t[0].seat === partnerOf(seat))
+      .map((t) => t[0].card.suit)
+    for (const s of [...partnerLeads].reverse()) {
+      if (trump && s === trump) {
+        // 同伴攻过将牌（清将信号）：手持将牌就继续清
+        const trumps = suitCards(hand, trump)
+        if (trumps.length > 0) return lowest(trumps)
+        break
+      }
+      const cards = suitCards(hand, s)
+      if (cards.length > 0) {
+        // 连张出顶张；四张以上出第四张；否则最小
+        if (cards.length >= 2 && cards[0].rank >= 11 && cards[0].rank === cards[1].rank + 1) return cards[0]
+        return cards.length >= 4 ? cards[3] : lowest(cards)
+      }
+      break // 同伴的花色已缺门：改攻其他
+    }
+  }
+
   // 非首攻领出：无将定约（或将牌本身）持有「确定赢张」时先兑现，避免残局被垫掉
   if (!openingLead) {
     const bosses = hand.filter((c) => (trump === null || c.suit === trump) && isBoss(c, hand, [], ctx))
@@ -602,13 +752,87 @@ function leadCard(hand: CardT[], trump: Suit | null, ctx: PlayContext, openingLe
   return lowest(chosen)
 }
 
-/** AI 选牌主入口（v1.9.0 增强） */
+/**
+ * 庄家方领出计划（v1.9.1）：统筹庄家与明手两手牌。
+ * 优先级：兑现确定赢张 → 清将 → 送明手/庄家将吃（对方缺门的旁套，先送最短最弱的）→
+ *         无将定约树立旁套长套（有将定约动旁套容易被将吃/丢 tempo，交回通用逻辑）。
+ * 返回 null 表示无明确计划，走通用领出启发式。
+ */
+function declarerPlan(hand: CardT[], partnerHand: CardT[], trump: Suit | null, ctx: PlayContext): CardT | null {
+  // 1. 兑现确定赢张（含将牌本身）
+  const bosses = hand.filter((c) => (trump === null || c.suit === trump) && isBoss(c, hand, [], ctx))
+  if (bosses.length > 0) return highest(bosses)
+
+  if (trump) {
+    const myTrumps = suitCards(hand, trump)
+    const pTrumps = suitCards(partnerHand, trump)
+    const outTrumps = suitOutstanding(trump, hand, [], ctx)
+
+    // 2. 清将：外面还有将牌时，若我方将牌足够强（最大将牌是顶张，或顶张在对庄可见的另一手
+    //    且我方第二也大），先抽干将牌再动旁套，防止防守方将吃
+    if (outTrumps > 0 && myTrumps.length > 0) {
+      const myTopIsBoss = isBoss(myTrumps[0], hand, [], ctx)
+      const pTopIsBoss = pTrumps.length > 0 && isBoss(pTrumps[0], partnerHand, [], ctx)
+      const bothTop = myTopIsBoss && pTopIsBoss
+      if ((myTopIsBoss || pTopIsBoss) && (outTrumps <= 2 || bothTop) && myTrumps.length >= pTrumps.length) {
+        return lowest(myTrumps)
+      }
+    }
+
+    // 3. 送同伴将吃：同伴（明手/庄家，牌面可见）在某旁套缺门且该套手里还有牌。
+    //    哪套都是「送一墩将吃」，优先挑自己最短最弱的旁套（纯输墩），别浪费长套的树立价值。
+    const ruffSources = (['S', 'H', 'D', 'C'] as Suit[])
+      .filter((s) => s !== trump)
+      .filter((s) => suitCount(partnerHand, s) === 0 && suitCount(hand, s) > 0)
+      .sort((a, b) => suitCount(hand, a) - suitCount(hand, b) || hcpOf(suitCards(hand, a)) - hcpOf(suitCards(hand, b)))
+    if (ruffSources.length > 0) {
+      const s = ruffSources[0]
+      const my = suitCards(hand, s)
+      const nonBoss = my.filter((c) => !isBoss(c, hand, [], ctx))
+      return lowest(nonBoss.length > 0 ? nonBoss : my)
+    }
+
+    // 有将定约不主动树旁套（清将/将吃优先），交回通用逻辑
+    return null
+  }
+
+  // 4. 无将定约树立旁套：选联手最长的花色（庄家方两手牌都可见，直接数）
+  const candidates = (['S', 'H', 'D', 'C'] as Suit[])
+    .map((s) => ({
+      suit: s,
+      mine: suitCards(hand, s),
+      theirs: suitCards(partnerHand, s),
+    }))
+    .filter((x) => x.mine.length > 0)
+  if (candidates.length > 0) {
+    candidates.sort(
+      (a, b) =>
+        b.mine.length + b.theirs.length - (a.mine.length + a.theirs.length) ||
+        hcpOf(b.mine) + hcpOf(b.theirs) - (hcpOf(a.mine) + hcpOf(a.theirs)),
+    )
+    const best = candidates[0]
+    // 我手持该套大牌：长套出第四张建立小牌；短套出最小
+    const myHonors = best.mine.filter((c) => c.rank >= 11)
+    if (myHonors.length > 0) {
+      return best.mine.length >= 4 ? best.mine[3] : lowest(best.mine)
+    }
+    // 大牌都在同伴手：攻向同伴（出最小牌，让同伴的大牌赢墩）
+    const pHonors = best.theirs.filter((c) => c.rank >= 11)
+    if (pHonors.length > 0) return lowest(best.mine)
+    // 联手无大牌：出最长套里最小的，先送一墩试图树立
+    return lowest(best.mine)
+  }
+
+  return null
+}
+
+/** AI 选牌主入口（v1.9.1 增强） */
 export function choosePlay(hand: CardT[], trick: TrickPlay[], trump: Suit | null, seat: Seat, ctx: PlayContext = {}): CardT {
   const legal = legalPlays(hand, trick)
   if (legal.length === 1) return legal[0]
   if (trick.length === 0) {
     const openingLead = (ctx.played?.length ?? 0) === 0
-    return leadCard(hand, trump, ctx, openingLead)
+    return leadCard(hand, trump, ctx, openingLead, seat)
   }
 
   const led = trick[0].card.suit
@@ -619,7 +843,15 @@ export function choosePlay(hand: CardT[], trick: TrickPlay[], trump: Suit | null
     const low = lowest(follow)
     if (partnerWinning) return low // 同伴已赢：不盖同伴，放小保留大牌
     const winners = follow.filter((c) => wouldWin(trick, seat, c, trump))
-    if (winners.length === 0) return low
+    if (winners.length === 0) {
+      // 无将定约防守忍让（hold-up）：第三家手持 A、且同伴在该套已缺门时，
+      // 先不拿 A——切断庄家的明暗手联通，让同伴的弱套建立不起来
+      if (trump === null && trick.length === 2 && low.rank < 14) {
+        const ace = follow.find((c) => c.rank === 14)
+        if (ace && partnerVoid(led, seat, ctx)) return low
+      }
+      return low
+    }
     // 第二家放低：只有最小跟牌本身就能便宜赢墩时才出它（此时 low 就是最小赢张），
     // 否则绝不拿 K/A 去盖对手领出的牌（旧 AI 的主要漏墩点）。
     if (trick.length === 1) return low
@@ -651,6 +883,277 @@ export function choosePlay(hand: CardT[], trick: TrickPlay[], trump: Suit | null
     return s
   }
   return [...pool].sort((a, b) => discardCost(a) - discardCost(b))[0]
+}
+
+// ---------------------------------------------------------------------------
+// v1.9.1：旧版叫牌引擎（chooseBidBasic），保留作叫牌质量对照基准（ai-benchmark-bidding 用）。
+// 生产代码只调 chooseBid；以下函数是 v1.9.0 版本的逐字保留，勿在生产路径使用。
+// ---------------------------------------------------------------------------
+
+/** 旧版：估计同伴最近一次实质叫品的最低牌力 */
+function partnerMinBasic(auction: AuctionEntry[], seat: Seat, system: BiddingSystem): number {
+  const partner = partnerOf(seat)
+  const entries = auction.filter((a) => a.seat === partner)
+  const meaningful = entries.filter((a) => a.call.type === 'bid')
+  if (meaningful.length === 0) {
+    // 只派司过
+    return entries.length > 0 ? 0 : 0
+  }
+  const last = meaningful[meaningful.length - 1].call as Bid
+  const prev = meaningful.length > 1 ? (meaningful[meaningful.length - 2].call as Bid) : null
+  const isFirstBid = meaningful.length === 1 && entries[0].call.type === 'bid'
+
+  // 开叫类
+  if (isFirstBid) {
+    if (system === 'precision') {
+      if (last.strain === 'C' && last.level === 1) return 16
+      if (last.strain === 'NT' && last.level === 1) return 13
+      if (last.level === 1) return 11
+      if (last.level === 2 && last.strain === 'C') return 11
+    } else {
+      if (last.strain === 'NT' && last.level === 1) return 15
+      if (last.strain === 'C' && last.level === 2) return 22
+      if (last.level === 1) return 12
+      if (last.level === 2 && last.strain === 'NT') return 20
+    }
+    if (last.level === 2) return 6 // 弱二
+  }
+  // 应叫 / 再叫
+  if (last.strain === 'NT') {
+    if (last.level === 1) return 6
+    if (last.level === 2) return 11
+    return 13
+  }
+  if (prev && prev.strain === last.strain) {
+    // 加叫同伴
+    return last.level === 2 ? 6 : last.level === 3 ? 11 : 13
+  }
+  return last.level === 1 ? 6 : 11
+}
+
+function openingBasic(hand: CardT[], system: BiddingSystem): Call {
+  const ev = evalHand(hand)
+  const { hcp: H, balanced, counts } = ev
+
+  if (system === 'precision') {
+    if (H >= 16) return bid(1, 'C')
+    if (H >= 11) {
+      if (balanced && H >= 13) return bid(1, 'NT')
+      if (counts.S >= 5) return bid(1, 'S')
+      if (counts.H >= 5) return bid(1, 'H')
+      if (counts.C >= 6) return bid(2, 'C')
+      return bid(1, 'D')
+    }
+  } else {
+    if (H >= 22) return bid(2, 'C')
+    if (balanced && H >= 20 && H <= 21) return bid(2, 'NT')
+    if (balanced && H >= 15 && H <= 17) return bid(1, 'NT')
+    if (H >= 12) {
+      if (counts.S >= 5) return bid(1, 'S')
+      if (counts.H >= 5) return bid(1, 'H')
+      if (counts.D > counts.C) return bid(1, 'D')
+      if (counts.C > counts.D) return bid(1, 'C')
+      return counts.C >= 4 ? bid(1, 'D') : bid(1, 'C')
+    }
+  }
+  // 弱二阻击
+  const long = ev.longest
+  if (H >= 6 && counts[long] >= 6 && long !== 'C') return bid(2, long)
+  return pass
+}
+
+function overcallBasic(hand: CardT[], auction: AuctionEntry[], rules: ReturnType<typeof callRules>, ctx: BidContext): Call {
+  const ev = evalHand(hand)
+  const { hcp: H, counts } = ev
+  const oppLast = lastBid(auction)
+  const oppStrain = oppLast && oppLast.call.type === 'bid' ? oppLast.call.strain : null
+  const oppSuit = oppStrain && oppStrain !== 'NT' ? strainToSuit(oppStrain) : null
+  void ctx
+
+  if (H >= 15 && H <= 18 && ev.balanced && oppStrain && oppStrain !== 'NT') {
+    const oc = oppSuit ? suitCards(hand, oppSuit) : []
+    const stopper = oc.some((c) => c.rank >= 12) || oc.length >= 3
+    if (stopper) {
+      const c = tryBid(1, 'NT', rules)
+      if (c.type === 'bid' && c.level <= 2) return c
+    }
+  }
+  if (H >= 12) {
+    const s = ev.longest
+    if (counts[s] >= 5) {
+      const honors = suitCards(hand, s).filter((c) => c.rank >= 10).length
+      if (honors >= 1 || H >= 15) {
+        const lvl = bidRank(1, s) >= rules.minBidRank ? 1 : 2
+        const c = tryBid(lvl, s, rules)
+        if (c.type === 'bid' && (c.level <= 2 || H >= 16)) return c
+      }
+    }
+  }
+  if (rules.canX && oppLast && oppLast.call.type === 'bid' && oppLast.call.level === 1 && oppStrain !== 'NT') {
+    const support = (['S', 'H', 'D', 'C'] as Suit[])
+      .filter((s) => s !== oppSuit)
+      .some((s) => suitCount(hand, s) >= (s === 'S' || s === 'H' ? 4 : 3))
+    if ((H >= 13 && support) || H >= 17) return { type: 'X' }
+  }
+  return pass
+}
+
+function respondBasic(
+  hand: CardT[],
+  system: BiddingSystem,
+  opening: Bid,
+  rules: ReturnType<typeof callRules>
+): Call {
+  const raw = respondRawBasic(hand, system, opening, rules)
+  if (raw.type !== 'bid') return raw
+  const fixed = tryBid(raw.level, raw.strain, rules)
+  if (fixed.type === 'bid' && fixed.level - raw.level > 1) return { type: 'pass' }
+  return fixed
+}
+
+function respondRawBasic(
+  hand: CardT[],
+  system: BiddingSystem,
+  opening: Bid,
+  rules: ReturnType<typeof callRules>
+): Call {
+  const ev = evalHand(hand)
+  const { hcp: H, counts } = ev
+
+  if (system === 'precision' && opening.level === 1 && opening.strain === 'C') {
+    if (H <= 7) return bid(1, 'D')
+    const five = SUITS_BY_LEN(hand).find((s) => suitCount(hand, s) >= 5)
+    if (ev.balanced || !five) return H >= 14 ? bid(2, 'NT') : bid(1, 'NT')
+    const lvl = five === 'C' || five === 'D' ? 2 : 1
+    return bid(lvl, suitToStrain(five))
+  }
+
+  if (opening.level === 1 && opening.strain === 'NT') {
+    const major5 = (['S', 'H'] as Suit[]).find((s) => counts[s] >= 5)
+    if (H >= 10) return major5 ? bid(4, suitToStrain(major5)) : bid(3, 'NT')
+    if (H >= 8) return bid(2, 'NT')
+    if (major5 && counts[major5] >= 6) return tryBid(2, suitToStrain(major5), rules)
+    return pass
+  }
+
+  if (system === 'natural' && opening.level === 2 && opening.strain === 'C') {
+    return bid(2, 'D')
+  }
+
+  if (opening.level === 2) {
+    if (H >= 16 && opening.strain !== 'NT' && suitCount(hand, strainToSuit(opening.strain)!) >= 3) {
+      if (opening.strain === 'H' || opening.strain === 'S') return bid(4, opening.strain)
+    }
+    return pass
+  }
+
+  if (opening.level === 1 && opening.strain !== 'NT') {
+    const oSuit = strainToSuit(opening.strain)!
+    const isMajor = opening.strain === 'H' || opening.strain === 'S'
+    const support = counts[oSuit]
+    const fit = isMajor ? support >= 3 : support >= 4
+
+    if (fit) {
+      if (H >= 13) return bid(isMajor ? 4 : 5, opening.strain)
+      if (H >= 11) return bid(3, opening.strain)
+      if (H >= 6) return bid(2, opening.strain)
+      return pass
+    }
+    if (H < 6) return pass
+    if (counts.S >= 4 && opening.strain !== 'S' && bidRank(1, 'S') >= rules.minBidRank) return bid(1, 'S')
+    if (counts.H >= 4 && opening.strain !== 'H' && bidRank(1, 'H') >= rules.minBidRank) return bid(1, 'H')
+    if (H <= 10) return tryBid(1, 'NT', rules)
+    if (H >= 11) {
+      const mySuit = longestSuit(hand, oSuit)
+      if (counts[mySuit] >= 4) return tryBid(2, suitToStrain(mySuit), rules)
+      return tryBid(2, 'NT', rules)
+    }
+    return tryBid(1, 'NT', rules)
+  }
+  return pass
+}
+
+function rebidBasic(hand: CardT[], auction: AuctionEntry[], seat: Seat, system: BiddingSystem, rules: ReturnType<typeof callRules>, ctx: BidContext): Call {
+  const ev = evalHand(hand)
+  const H = ev.hcp
+  const pMin = partnerMinBasic(auction, seat, system)
+  const combined = H + pMin
+  const pSuit = partnerSuit(auction, seat)
+  const mSuit = myLastSuit(auction, seat)
+
+  const vul = ctx.vul ?? 'none'
+  const ourVul = vul === 'both' || vul === seatPartnership(seat)
+  const aggressive = ctx.scoring === 'imp' || ourVul
+  const slamAt = aggressive ? 32 : 33
+  const gameAt = aggressive ? 24 : 25
+
+  const lb = lastBid(auction)
+  if (lb && lb.call.type === 'bid' && seatPartnership(lb.seat) === seatPartnership(seat)) {
+    const cb = lb.call
+    const isGame = (cb.strain === 'NT' && cb.level >= 3) || ((cb.strain === 'H' || cb.strain === 'S') && cb.level >= 4) || cb.level >= 5
+    if (isGame) return pass
+  }
+
+  let fitStrain: Strain | null = null
+  if (pSuit && pSuit !== 'NT') {
+    const need = 3
+    if (suitCount(hand, strainToSuit(pSuit)!) >= need) fitStrain = pSuit
+  }
+  if (!fitStrain && mSuit && pSuit === mSuit) fitStrain = mSuit
+
+  if (combined >= slamAt) {
+    if (fitStrain && fitStrain !== 'NT') return tryBid(6, fitStrain, rules)
+    return tryBid(6, 'NT', rules)
+  }
+  if (combined >= gameAt) {
+    if (fitStrain === 'H' || fitStrain === 'S') return tryBid(4, fitStrain, rules)
+    if (fitStrain === 'C' || fitStrain === 'D') {
+      if (H + pMin >= 29) return tryBid(5, fitStrain, rules)
+      return tryBid(3, 'NT', rules)
+    }
+    return tryBid(3, 'NT', rules)
+  }
+  return pass
+}
+
+/** 旧版叫牌主入口（v1.9.0），仅供 benchmark 对照 */
+export function chooseBidBasic(hand: CardT[], auction: AuctionEntry[], seat: Seat, system: BiddingSystem, ctx: BidContext = {}): Call {
+  const anyBid = auction.some((a) => a.call.type === 'bid')
+  const partner = partnerOf(seat)
+  const partnerBidEntries = auction.filter((a) => a.seat === partner && a.call.type === 'bid')
+  const myBidEntries = auction.filter((a) => a.seat === seat && a.call.type === 'bid')
+  const oppBids = auction.filter((a) => seatPartnership(a.seat) !== seatPartnership(seat) && a.call.type === 'bid')
+  const rules = callRules(auction, seat)
+
+  // 末家/防守叫：对手已开叫而同伴未叫 → 争叫
+  if (anyBid && partnerBidEntries.length === 0 && myBidEntries.length === 0 && oppBids.length > 0) {
+    return overcallBasic(hand, auction, rules, ctx)
+  }
+  if (!anyBid) return openingBasic(hand, system)
+  if (partnerBidEntries.length > 0 && myBidEntries.length === 0) {
+    return respondBasic(hand, system, partnerBidEntries[partnerBidEntries.length - 1].call as Bid, rules)
+  }
+  if (myBidEntries.length > 0 && partnerBidEntries.length > 0) {
+    return rebidBasic(hand, auction, seat, system, rules, ctx)
+  }
+  return pass
+}
+
+// ---------------------------------------------------------------------------
+// AI 难度入口（v1.9.1）：low = 基础引擎，high = 增强引擎
+
+/** 按难度选叫品：low 走 v1.9.0 基础叫牌引擎，high 走增强引擎 */
+export function chooseBidFor(difficulty: AiDifficulty, hand: CardT[], auction: AuctionEntry[], seat: Seat, system: BiddingSystem, ctx: BidContext = {}): Call {
+  return difficulty === 'low'
+    ? chooseBidBasic(hand, auction, seat, system, ctx)
+    : chooseBid(hand, auction, seat, system, ctx)
+}
+
+/** 按难度出牌：low 走旧版基础出牌规则，high 走增强引擎（记牌 + 做庄/防守计划） */
+export function choosePlayFor(difficulty: AiDifficulty, hand: CardT[], trick: TrickPlay[], trump: Suit | null, seat: Seat, ctx: PlayContext = {}): CardT {
+  return difficulty === 'low'
+    ? choosePlayBasic(hand, trick, trump, seat)
+    : choosePlay(hand, trick, trump, seat, ctx)
 }
 
 // 供 UI：叫品是否人为约定（用于提醒标记）

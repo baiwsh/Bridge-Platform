@@ -47,6 +47,7 @@ function simulate(hands: Record<Seat, CardT[]>, system: BiddingSystem, boardNo: 
 
   const h: Record<Seat, CardT[]> = { N: [...hands.N], E: [...hands.E], S: [...hands.S], W: [...hands.W] }
   const played: CardT[] = []
+  const trickHistory: TrickPlay[][] = []
   let lead: Seat = nextSeat(declarer)
   let decTricks = 0
 
@@ -60,6 +61,7 @@ function simulate(hands: Record<Seat, CardT[]>, system: BiddingSystem, boardNo: 
         : null
       const ctx = {
         played,
+        history: trickHistory,
         declarer,
         strain: contract.strain,
         vul: boardVul(boardNo),
@@ -82,6 +84,7 @@ function simulate(hands: Record<Seat, CardT[]>, system: BiddingSystem, boardNo: 
     }
     const winner = trickWinner(trick, trump)
     if (seatPartnership(winner) === seatPartnership(declarer)) decTricks++
+    trickHistory.push(trick)
     lead = winner
   }
   return { decTricks, contract: `${contract.level}${contract.strain} by ${declarer}` }

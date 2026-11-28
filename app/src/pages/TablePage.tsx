@@ -31,8 +31,8 @@ export default function TablePage() {
   // 联机模式：牌桌状态完全由服务端驱动
   if (isOnline && id) {
     return (
-      <div className="space-y-4">
-        <div className="flex items-center gap-3">
+      <div className="space-y-4 max-sm:-mx-3 max-sm:-my-4">
+        <div className="flex items-center gap-3 max-sm:hidden">
           <Button variant="ghost" size="sm" onClick={() => navigate('/lobby')}>
             <ArrowLeft className="mr-1 h-4 w-4" /> 大厅
           </Button>
@@ -109,14 +109,15 @@ export default function TablePage() {
 
   if (game) {
     return (
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="space-y-4 max-sm:-mx-3 max-sm:-my-4">
+        <div className="flex flex-wrap items-center gap-3 max-sm:hidden">
           <Button variant="ghost" size="sm" onClick={() => setGame(null)}>
             <ArrowLeft className="mr-1 h-4 w-4" /> 牌桌
           </Button>
           <h1 className="text-2xl font-bold">{table.name}</h1>
           <Badge variant="outline">{SYSTEM_LABEL[table.system]}</Badge>
           <Badge variant="outline">{SCORING_LABEL[table.scoring]}</Badge>
+          <Badge variant="secondary">AI 难度 · {table.difficulty === 'low' ? '低' : '高'}</Badge>
         </div>
         <GameTable
           players={game.players}
@@ -124,6 +125,7 @@ export default function TablePage() {
           system={table.system}
           scoring={table.scoring}
           boards={table.boards}
+          difficulty={table.difficulty ?? 'high'}
           onExit={() => setGame(null)}
           onFinish={() => recordCasualGame()}
         />
@@ -140,6 +142,7 @@ export default function TablePage() {
         <h1 className="text-2xl font-bold">{table.name}</h1>
         <Badge variant="outline">{SYSTEM_LABEL[table.system]}</Badge>
         <Badge variant="outline">{SCORING_LABEL[table.scoring]}</Badge>
+        <Badge variant="secondary">AI 难度 · {table.difficulty === 'low' ? '低' : '高'}</Badge>
         <Badge variant="secondary">{KIND_LABEL[table.kind]} · {table.boards} 副</Badge>
         {table.code && (
           <Button variant="outline" size="sm" onClick={copyCode}>

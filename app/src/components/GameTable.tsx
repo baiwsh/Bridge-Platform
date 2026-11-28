@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
-import { LogOut, Hand, RotateCcw } from 'lucide-react'
+import { LogOut, Hand, RotateCcw, Eye } from 'lucide-react'
 import {
   boardDealer,
   boardVul,
@@ -18,8 +18,8 @@ import {
 import { cardId, dealHands, hcp, type CardT, type Suit } from '@/lib/cards'
 import {
   auctionOver,
-  chooseBid,
-  choosePlay,
+  chooseBidFor,
+  choosePlayFor,
   getContract,
   legalPlays,
   nextSeat,
@@ -30,7 +30,7 @@ import {
   type FinalContract,
   type TrickPlay,
 } from '@/lib/game'
-import type { BiddingSystem, ScoringMode } from '@/lib/data'
+import type { AiDifficulty, BiddingSystem, ScoringMode } from '@/lib/data'
 import type { ScoreRowMsg } from '@/lib/protocol'
 import { AuctionSection, BiddingBox, BiddingOverlay, CallInfoCard, PlayingCard as PlayingCardView, ResultCard, SEAT_CN, SeatArea, seatCallChips, type SeatPlayer } from './game-ui'
 import { cn } from '@/lib/utils'
@@ -50,6 +50,8 @@ interface GameState {
   trick: TrickPlay[]
   /** 本副已打出的全部牌（含当前墩），供 AI 记牌推断剩余大牌（v1.9.0） */
   playedCards: CardT[]
+  /** 已完成墩的完整记录（v1.9.1），供 AI 回攻同伴花色、判断同伴缺门 */
+  trickHistory: TrickPlay[][]
   tricksNS: number
   tricksEW: number
   passedOut: boolean
@@ -71,6 +73,7 @@ function playContext(gs: GameState, seat: Seat, scoring: ScoringMode, boardNo: n
   const mySideIsDeclarer = seatPartnership(seat) === seatPartnership(declarer)
   return {
     played: gs.playedCards,
+    history: gs.trickHistory,
     declarer,
     strain: c.strain,
     vul: gs.vul,
@@ -98,6 +101,7 @@ function freshBoard(boardNo: number): GameState {
     trump: null,
     trick: [],
     playedCards: [],
+    trickHistory: [],
     tricksNS: 0,
     tricksEW: 0,
     passedOut: false,
@@ -111,6 +115,7 @@ export default function GameTable({
   system,
   scoring = 'mp',
   boards,
+  difficulty = 'high',
   onExit,
   onFinish,
 }: {
@@ -119,6 +124,8 @@ export default function GameTable({
   system: BiddingSystem
   scoring?: ScoringMode
   boards: number
+  /** AI 牌手难度（v1.9.1）：low = 基础引擎，high = 增强引擎 */
+  difficulty?: AiDifficulty
   onExit: () => void
   onFinish?: (nsTotal: number, ewTotal: number) => void
 }) {
@@ -128,6 +135,7 @@ export default function GameTable({
   const [infoIdx, setInfoIdx] = useState<number | null>(null) // 查看叫品含义
   const [reviewing, setReviewing] = useState(true) // v1.9.0：结算后默认停留在牌面复盘，点「查看结果」看结果卡
   const [proxyOn, setProxyOn] = useState(false) // 代打 AI 同伴（庄家）
+  const [exposeOn, setExposeOn] = useState(false) // 庄家手出时摊牌（明牌）
   const finishedRef = useRef(false)
 
   const dummySeat = gs.contract ? partnerOf(gs.contract.declarer) : null
@@ -135,6 +143,9 @@ export default function GameTable({
   // AI 同伴做庄时，明手（用户）可代打：庄家与明手的出牌都由用户决定
   const proxyTurn = proxyOn && gs.phase === 'play' && gs.contract !== null && (gs.turn === gs.contract.declarer || gs.turn === dummySeat)
   const canProxy = gs.phase === 'play' && gs.contract !== null && dummySeat === userSeat && players[gs.contract.declarer].bot
+  // 打牌阶段可开启摊牌（明牌）：自己是庄家，或庄家是 AI；开启后本副持续明放，直至收起
+  const declarerSeat = gs.contract?.declarer ?? null
+  const canExpose = gs.phase === 'play' && declarerSeat !== null && (userSeat === declarerSeat || players[declarerSeat].bot)
   // 桥牌规则：明手在首攻（第一张牌）打出之后才摊牌，此前即使是打牌阶段也保持暗牌
   const dummyRevealed = gs.trick.length > 0 || gs.tricksNS + gs.tricksEW > 0
   const faceUp = (seat: Seat) =>
@@ -148,6 +159,7 @@ export default function GameTable({
     setReviewing(true)
     setInfoIdx(null)
     setProxyOn(false)
+    setExposeOn(false)
   }, [boardNo])
 
   // ---- 机器人叫牌 ----
@@ -155,12 +167,12 @@ export default function GameTable({
     if (gs.phase !== 'bidding') return
     if (!players[gs.turn].bot) return
     const t = setTimeout(() => {
-      setGs((prev) => applyBid(prev, chooseBid(prev.hands[prev.turn], prev.auction, prev.turn, system, {
+      setGs((prev) => applyBid(prev, chooseBidFor(difficulty, prev.hands[prev.turn], prev.auction, prev.turn, system, {
         vul: prev.vul, scoring, boardNo,
       })))
     }, 650)
     return () => clearTimeout(t)
-  }, [gs, players, system, scoring, boardNo])
+  }, [gs, players, system, scoring, boardNo, difficulty])
 
   // ---- 机器人打牌（决策者：庄家控制明手；用户代打时跳过庄家/明手） ----
   useEffect(() => {
@@ -170,12 +182,12 @@ export default function GameTable({
     if (!players[decider].bot) return
     const t = setTimeout(() => {
       setGs((prev) => {
-        const card = choosePlay(prev.hands[turn], prev.trick, prev.trump, turn, playContext(prev, turn, scoring, boardNo))
+        const card = choosePlayFor(difficulty, prev.hands[turn], prev.trick, prev.trump, turn, playContext(prev, turn, scoring, boardNo))
         return applyPlay(prev, turn, card)
       })
     }, 700)
     return () => clearTimeout(t)
-  }, [gs, players, decider, proxyTurn, scoring, boardNo])
+  }, [gs, players, decider, proxyTurn, scoring, boardNo, difficulty])
 
   // ---- 一墩收齐后停顿 2 秒再清台（最后一墩已结算，不清台、无限期暂停） ----
   useEffect(() => {
@@ -212,6 +224,7 @@ export default function GameTable({
     const winNS = seatPartnership(winner) === 'NS'
     const tricksNS = prev.tricksNS + (winNS ? 1 : 0)
     const tricksEW = prev.tricksEW + (winNS ? 0 : 1)
+    const trickHistory = [...prev.trickHistory, trick]
     const done = hands.N.length === 0 && prev.contract !== null
     let result: ScoreRowMsg | null = null
     if (done && prev.contract) {
@@ -230,7 +243,7 @@ export default function GameTable({
     }
     // v1.9.0：最后一墩立即结算并停在 scored（牌面定格、无限期暂停），
     // 等玩家点「下一副」才由 nextBoard() 重新发牌
-    return { ...prev, hands, trick, playedCards, turn: winner, tricksNS, tricksEW, phase: done ? 'scored' : 'play', result }
+    return { ...prev, hands, trick, playedCards, trickHistory, turn: winner, tricksNS, tricksEW, phase: done ? 'scored' : 'play', result }
   }
 
   // ---- 一副结束后登入记分板（按副号去重） ----
@@ -278,7 +291,7 @@ export default function GameTable({
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
-      <div className="relative min-h-[600px] overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-700 via-emerald-800 to-emerald-900 p-2 shadow-inner ring-4 ring-amber-900/50 sm:min-h-[800px] sm:p-3 sm:ring-8">
+      <div className="bridge-table relative h-[calc(100dvh-4.5rem)] min-h-[500px] overflow-hidden rounded-none bg-gradient-to-br from-emerald-700 via-emerald-800 to-emerald-900 p-2 shadow-inner ring-0 ring-amber-900/50 sm:h-auto sm:min-h-[800px] sm:rounded-2xl sm:p-3 sm:ring-8">
         <div className="absolute left-2 top-2 flex max-w-[62%] flex-wrap gap-1 sm:left-3 sm:top-3 sm:gap-1.5 [&>*]:max-sm:text-[10px]">
           <Badge className="bg-emerald-950/70 text-emerald-100">第 {boardNo}/{boards} 副</Badge>
           <Badge className="bg-emerald-950/70 text-emerald-100">{VUL_LABEL[gs.vul]}</Badge>
@@ -308,6 +321,7 @@ export default function GameTable({
             hcp={seat === userSeat && gs.hands[seat].length > 0 ? hcp(gs.hands[seat]) : null}
             calls={seatCallChips(gs.auction, seat, system)}
             onCallInfo={setInfoIdx}
+            mobileReview={gs.phase === 'scored' && reviewing}
           />
         ))}
 
@@ -330,7 +344,7 @@ export default function GameTable({
           </BiddingOverlay>
         )}
 
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+        <div className={cn('absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2', !(gs.phase === 'scored' && gs.result && !reviewing) && 'pointer-events-none')}>
           {gs.phase === 'bidding' ? null : gs.phase === 'scored' && gs.result && !reviewing ? (
             <ResultCard
               row={gs.result}
@@ -344,7 +358,8 @@ export default function GameTable({
               onReview={() => setReviewing(true)}
             />
           ) : (
-            <div className="flex flex-col items-center gap-2">
+            <div className="pointer-events-none flex flex-col items-center gap-2">
+              <div className="flex flex-col items-center gap-2 max-sm:flex-row max-sm:flex-wrap max-sm:justify-center">
               {gs.contract && (
                 <div className="rounded-full bg-emerald-950/80 px-3 py-1 text-xs whitespace-nowrap text-emerald-100 shadow">
                   定约 <b className={cn((gs.contract.strain === 'H' || gs.contract.strain === 'D') && 'text-rose-300')}>
@@ -357,17 +372,30 @@ export default function GameTable({
                 <Button
                   size="sm"
                   variant={proxyOn ? 'default' : 'outline'}
-                  className={cn('h-7 px-2.5 text-xs', proxyOn ? 'bg-amber-400 text-emerald-950 hover:bg-amber-300' : 'border-amber-300/60 bg-emerald-950/60 text-amber-200 hover:bg-emerald-900')}
+                  className={cn('pointer-events-auto h-7 px-2.5 text-xs', proxyOn ? 'bg-amber-400 text-emerald-950 hover:bg-amber-300' : 'border-amber-300/60 bg-emerald-950/60 text-amber-200 hover:bg-emerald-900')}
                   onClick={() => setProxyOn((v) => !v)}
                 >
                   <Hand className="mr-1 h-3 w-3" />
                   {proxyOn ? '交还 AI 出牌' : '代打同伴（AI 庄家）'}
                 </Button>
               )}
-              <div className="relative h-[200px] w-[calc(100vw-166px)] sm:h-[316px] sm:w-[376px]">
+              {/* 轮到庄家手上出牌：可摊牌（明牌），从摊开的牌里直接点选出牌 */}
+              {canExpose && (
+                <Button
+                  size="sm"
+                  variant={exposeOn ? 'default' : 'outline'}
+                  className={cn('pointer-events-auto h-7 px-2.5 text-xs', exposeOn ? 'bg-amber-400 text-emerald-950 hover:bg-amber-300' : 'border-amber-300/60 bg-emerald-950/60 text-amber-200 hover:bg-emerald-900')}
+                  onClick={() => setExposeOn((v) => !v)}
+                >
+                  <Eye className="mr-1 h-3 w-3" />
+                  {exposeOn ? '收起摊牌' : '摊牌（明牌）'}
+                </Button>
+              )}
+              </div>
+              <div className="trick-area relative h-[200px] w-[calc(100vw-166px)] sm:h-[316px] sm:w-[376px]">
                 {gs.trick.map((p) => {
                   const pos = posOf(p.seat)
-                  const offset = { bottom: 'left-1/2 top-[58%] -translate-x-1/2', top: 'left-1/2 top-[6%] -translate-x-1/2', left: 'left-0 top-1/2 -translate-y-1/2 sm:left-[8%]', right: 'right-0 top-1/2 -translate-y-1/2 sm:right-[8%]' }[pos]
+                  const offset = { bottom: 'trick-bottom left-1/2 top-[58%] -translate-x-1/2', top: 'left-1/2 top-[6%] -translate-x-1/2', left: 'left-0 top-1/2 -translate-y-1/2 sm:left-[8%]', right: 'right-0 top-1/2 -translate-y-1/2 sm:right-[8%]' }[pos]
                   return (
                     <div key={cardId(p.card)} className={cn('absolute', offset)}>
                       <PlayingCardView card={p.card} trick />
@@ -380,6 +408,25 @@ export default function GameTable({
                   </div>
                 )}
               </div>
+              {/* 摊牌区：庄家手牌明放桌面（本副持续），轮到庄家手出且由我决策时可从摊牌中点选 */}
+              {exposeOn && declarerSeat && gs.hands[declarerSeat].length > 0 && (
+                <div className="pointer-events-auto flex spread-h spread-sm [&>*:not(:first-child)]:ml-[var(--ovx,0px)] [&>*:not(:first-child)]:mt-[var(--ovy,0px)]">
+                  {gs.hands[declarerSeat].map((c) => (
+                    <PlayingCardView
+                      key={cardId(c)}
+                      card={c}
+                      small
+                      corner="stack"
+                      playable={userPlayTurn && gs.turn === declarerSeat && activeLegal.some((l) => cardId(l) === cardId(c))}
+                      onClick={
+                        userPlayTurn && gs.turn === declarerSeat && activeLegal.some((l) => cardId(l) === cardId(c))
+                          ? () => setGs((prev) => applyPlay(prev, declarerSeat, c))
+                          : undefined
+                      }
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -411,7 +458,14 @@ export default function GameTable({
 
         {/* 叫品含义弹卡 */}
         {infoIdx !== null && gs.auction[infoIdx] && (
-          <CallInfoCard auction={gs.auction} idx={infoIdx} system={system} onClose={() => setInfoIdx(null)} />
+          <CallInfoCard
+            auction={gs.auction}
+            idx={infoIdx}
+            system={system}
+            seatName={players[gs.auction[infoIdx].seat]?.name}
+            bot={players[gs.auction[infoIdx].seat]?.bot}
+            onClose={() => setInfoIdx(null)}
+          />
         )}
       </div>
 
